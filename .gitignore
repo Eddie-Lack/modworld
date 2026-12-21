@@ -1,0 +1,31 @@
+# The game's checkout and build (tools/game.sh)
+/game/
+build/
+
+# The ROM, in every byte order. Never commit it.
+*.z64
+*.v64
+*.n64
+*.rom
+*.bps
+
+# Files that hold the game's memory or data from the ROM. Never commit them.
+*.state
+*.savestate
+*.st
+*.dump
+*.eep
+*.sav
+*.rec
+
+# Pictures and recordings from test runs
+/shots/
+*.mp4
+
+# Secrets
+.env
+.env.*
+
+# Python caches
+__pycache__/
+*.pyc

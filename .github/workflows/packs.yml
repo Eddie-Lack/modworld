@@ -1,0 +1,55 @@
+name: Packs
+
+# Checks every pack as the game reads it. A run started by hand with a version (such as v0.1.0) also publishes the
+# packs as a pre-release. The packs hold no ROM data.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Publish a pre-release with this tag, such as v0.1.0 (empty: check only)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check the packs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check every pack
+        run: sh tools/check.sh
+      - name: Zip the packs
+        run: |
+          mkdir -p out
+          zip -r out/modworld-packs.zip packs GAME -x packs/.gitkeep
+      - uses: actions/upload-artifact@v4
+        with:
+          name: modworld-packs
+          path: out/modworld-packs.zip
+
+  release:
+    name: Publish a pre-release
+    if: github.event_name == 'workflow_dispatch' && inputs.version != ''
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: modworld-packs
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          notes=docs/releases/$VERSION.md
+          test -f "$notes"
+          gh release create "$VERSION" modworld-packs.zip --prerelease --title "$VERSION" --notes-file "$notes" \
+            --target "$GITHUB_SHA"
