@@ -10,7 +10,6 @@
 -- Times are in frames, 20 to a second. Every number here is this mod's own.
 
 game.pause_row("checkpoint", false)
-game.pause_row("hub", false)
 
 ---------------------------------------------------------------------------------------------------------------------
 -- Options
@@ -84,6 +83,7 @@ local ITEM_EVERY = {0, 600, 360, 200}
 local ITEM_LIFE = 400
 local ITEM_MAX = 3
 local GIANT_FRAMES = 300
+local ROOM_LEFT = 90           -- with more pick-ups than this in the level, the next match is elsewhere
 
 ---------------------------------------------------------------------------------------------------------------------
 -- State
@@ -110,6 +110,13 @@ local S = {
 }
 
 local function now() return game.frame() end
+
+-- The mod fights in the game's levels, not in the hub or the other rooms. From those it sends the players to the
+-- first stage.
+local function is_room()
+  local level = game.level()
+  return level < 10 or level > 41
+end
 
 local function is_shadow(id) return id >= 16 end
 
@@ -631,7 +638,7 @@ local function run_ball(f)
     if not x then return end
     if is_shadow(v.id) then y = y + 13 end
     local dx, dy, dz = x - bx, y - by, z - bz
-    if dx * dx + dy * dy + dz * dz < MOVES.ball.reach * MOVES.ball.reach then
+    if dx * dx + dz * dz < MOVES.ball.reach * MOVES.ball.reach and dy > -70 and dy < 50 then
       if hit(f, v, MOVES.ball, vx, vz, math.min(0.5 + speed / 15, 2)) then f.ballHit[v.id] = true end
     end
   end)
@@ -759,6 +766,7 @@ end
 -- A hook: it may only set the script's own variables.
 function before_pickup(p, kind)
   if kind == MARK then return false end
+  if S.stage == nil then return true end
   if S.phase ~= "fight" then return false end
   S.took[p] = kind
   if kind == HEAL or kind == MINE then return false end
@@ -767,6 +775,7 @@ end
 
 -- A hook: a hit by the level adds damage in place of a health point.
 function before_hurt(p, points)
+  if S.phase == "wait" then return true end
   S.hurt[p] = (S.hurt[p] or 0) + 1
   return false
 end
@@ -820,7 +829,8 @@ local function start_match()
     else
       set_grey(f.id, false)
       set_watch(f.id, nil)
-      put(f, x, z, 0)
+      -- A glove comes in from a little above the ground: one that is put into a ball pushes it through the floor.
+      put(f, x, z, 30)
     end
   end
   S.phase = "count"
@@ -891,6 +901,9 @@ end
 
 local function next_stage()
   local kind = opt_next()
+  -- A level takes 128 pick-ups while it runs, and a removed one keeps its place. The host does not start a level
+  -- again for the script. So with little room left, the next match is in the next stage.
+  if kind == 0 and game.pickup_count() > ROOM_LEFT then kind = 1 end
   if kind == 0 then return nil end
   local at = 1
   for i = 1, #STAGE_ORDER do
@@ -1006,6 +1019,7 @@ function on_leave(p)
 end
 
 function on_start()
+  if is_room() then return end
   game.lock_exit(true)
   game.checkpoints(false)
   game.ball_forms(1)
@@ -1032,12 +1046,12 @@ end
 
 local function fighter_line(f)
   local name = is_shadow(f.id) and ("SHADOW " .. (f.id - 15)) or ("{" .. f.id .. "}")
-  local text = name .. "  " .. math.floor(f.dmg)
+  local text = name .. " " .. math.floor(f.dmg)
   if S.stock then
-    text = text .. "  " .. (f.inMatch and ("*" .. f.stocks) or "-")
+    text = text .. " " .. (f.inMatch and ("*" .. f.stocks) or "-")
   else
     local sc = score(f)
-    text = text .. "  " .. (sc > 0 and "+" or "") .. sc
+    text = text .. " " .. (sc > 0 and "+" or "") .. sc
   end
   return text
 end
@@ -1148,6 +1162,14 @@ end
 
 function on_frame()
   local t = now()
+  if is_room() then
+    if t >= 60 and count_players() > 0 then
+      if not S.gone then game.pod(true, 1, 0, 1) end
+      S.gone = true
+      game.pod_next(STAGE_ORDER[1])
+    end
+    return
+  end
   if S.phase == "wait" then
     if t >= 80 and count_players() > 0 and not S.gone then start_match() end
   elseif S.phase == "count" then
@@ -1165,11 +1187,22 @@ function on_frame()
   elseif S.phase == "fight" then
     run_fight()
   elseif S.phase == "end" then
-    if t - S.from >= END_FRAMES then
+    if S.gone then
+      -- The players move a few frames after the request. If they are still here after 3 seconds, play on here.
+      if t - S.goneAt > 60 then
+        game.pod(false)
+        S.gone = false
+        S.phase = "wait"
+      else
+        game.pod_next(S.goneTo)
+      end
+    elseif t - S.from >= END_FRAMES then
       local level = next_stage()
-      if level and level ~= game.level() then
-        -- The host takes the request once. Ask in each frame until the players move.
-        S.gone = true
+      if level then
+        -- The game takes a request for the next level only while a pod race is on, so the script turns one on.
+        -- The players move before the race's grid. The host takes the request once: ask in each frame.
+        S.gone, S.goneAt, S.goneTo = true, t, level
+        game.pod(true, 1, 0, 1)
         game.pod_next(level)
       else
         S.phase = "wait"

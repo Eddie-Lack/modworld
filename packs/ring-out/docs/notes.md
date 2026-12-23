@@ -1,133 +1,144 @@
-# Ring Out: design, findings and next steps
+# Ring Out: design, findings and gaps
 
-Ring Out is a platform brawl for g64coopdx. Each hit adds damage, shown as a number. More damage makes each hit
-launch a glove further. A glove that leaves the ring is out and comes back at the middle. A match runs on stocks
-(lives) or on a timer. The pack is a script alone. All numbers are the mod's own.
+Ring Out is a platform brawl for g64coopdx, made as a test of what a mod can do at the game's version v0.19.0. The
+pack is a script alone. All numbers are the mod's own. [The README](../README.md) says how it plays.
 
-This page is a hand-over. The script is not written yet.
+This page says how the mod works, what was measured in the game, and what a script could not do.
 
-## Design
+## How it works
 
-### Stages
+### Fighters
 
-- The six boss arenas without their bosses (`bosses=off` in `pack.txt`): levels 13, 18, 23, 28, 33 and 38.
-- A table in the script holds, for each stage: the middle, the ring's radius, the height of the top and bottom
-  limits, the places where gloves start, and the place where a glove comes back.
-- In a level that the table lacks, the middle is the first player's start, with default sizes.
-- `game.set_surface("lava", y)` shows the bottom limit.
-- At the start: `game.lock_exit(true)`, `game.checkpoints(false)`, `game.pause_row` hides Checkpoint and the hub
-  row, and the script removes the level's enemies.
+- A fighter is a player's glove or a shadow. A shadow is the game's hunter (`game.hunter`).
+- Each fighter has damage, stocks, ring-outs for and against, and the fighter that hit it last.
 
-### Damage and launches
+### Hits
 
-- Each player has a damage number that starts at 0.
-- A hit adds the move's damage. The launch speed is the move's base plus its growth times the damage. Each move
-  has its own angle.
-- The launch goes away from the attacker, through `game.push`. `game.freeze` holds the victim's input for a few
-  frames that grow with the launch.
-- A script cannot read which way a glove faces. Keep each glove's last direction of travel from `game.pos`.
-- A move hits each victim once.
+- The mod's own hits come from `game.buttons`: B, B held, B in the air, and R for the guard.
+- The game's own actions come from `on_action`: `cartwheel`, `double_jump` and `slam`.
+- A hit has a reach, and some hits only reach in front of the glove. A script cannot read which way a glove faces.
+  The mod keeps the way the glove last moved.
+- A hit adds the move's damage. The launch is `base + growth * damage / 100`, times the option `LAUNCH`.
+- A move hits each fighter once.
 
-### Moves, from `on_action`
+### Launches
 
-| Action | Role | Idea |
-| --- | --- | --- |
-| `slap` | quick hit | low damage, low launch |
-| `air_slap` | air hit | medium damage |
-| `cartwheel` | running hit | medium damage, the hit follows the glove for some frames |
-| `slam` | finisher | a glove under it in the air is sent down; the landing sends gloves near it up and away |
-| `double_jump` | rising hit | low damage, sends up |
-| a thrown or slapped ball | far hit | damage by the ball's speed and kind, along the ball's path |
-
-A hit from the level (`before_hurt`) adds damage in place of a health point. The hook may only set the script's
-own variables. `on_frame` then applies the damage.
+- `game.push` gives the height. The game then moves the glove up and down.
+- Along the ground, the script moves the glove with `game.place` in each frame. The speed starts at the launch's
+  size and keeps 88 percent in each frame. A launch of size 10 carries about 80 units.
+- A launch stops at ground that is more than 30 units higher. It does not stop at a wall. A launched glove goes
+  through the arenas' unseen walls and falls outside.
+- The glove's input is off (`game.freeze`) while the launch lasts.
+- A shadow's launch is all the script's: it moves the hunter with `game.hunter` in each frame, with its own gravity,
+  and lands it on `game.ground`.
 
 ### Ring-outs
 
-- A glove is out when it passes the ring's radius, the top limit or the bottom limit, and when it dies by a fall
-  (`on_death`).
-- The last player who hit it within 10 seconds gets the credit. With no such hit it counts against the glove alone.
-- The glove comes back above the middle with 0 damage. It hangs there a moment, then cannot be hit for 3 seconds.
+- A fighter is out when it is below the stage's bottom, above its top, or too far from its middle.
+- In a stage with a ring, a fighter who touches the ground outside the ring is out. In the air it is still in.
+- The script sees a fall before the game's own death and puts the glove back at once. The game's death takes about
+  4 seconds.
+- The point goes to the fighter that hit last, within 10 seconds.
 
-### Match rules, as options
+### The ball
 
-| Option | Values | Default |
-| --- | --- | --- |
-| `MODE` | `TIME`, `STOCK` | `TIME` |
-| `TIME` | 1 to 10 minutes | 3 |
-| `STOCKS` | 1 to 9 | 3 |
-| `ITEMS` | `OFF`, `LOW`, `MEDIUM`, `HIGH` | `MEDIUM` |
-| `DAMAGE` | 50 to 200 percent, in steps of 10 | 100 |
-| `SHADOW` | `OFF`, 1 to 6 | 3 |
-| `NEXT STAGE` | `SAME`, `NEXT`, `RANDOM` | `SAME` |
+- Each glove has its ball, as in the game. A glove that touches its ball takes it.
+- A glove that holds its ball has the game's ball moves and none of the mod's hits.
+- A ball that moves faster than 6 units a frame along the ground hits the fighters in its way. The hit counts for
+  the ball's owner.
+- A glove that holds its ball cannot be moved by `game.place`: the ball pulls it back. So a glove lets go of its ball
+  before a launch and before a placement. The game has no call for that. The mod calls `game.disguise(p, 0)`, waits
+  two frames, and calls `game.disguise(p)`: a glove that looked like an object gets its ball back beside it.
 
-- `TIME`: a ring-out is +1 for the player with the credit and -1 for the glove that is out. The highest score
-  wins when the time is up. A tie starts a sudden death: the tied players fight on with high damage.
-- `STOCK`: a ring-out takes a stock. A player with none is out of the match (`game.set_out`) and watches
-  (`game.watch`). The last player in wins.
-- A countdown starts a match. A results board ends it. Then a new match starts, in the stage that `NEXT STAGE`
-  gives (`game.pod_next`).
+### Shadows
 
-### Items
+- A shadow walks to the nearest glove by the game's own rules. Its touch is its hit, with a pause after each hit.
+- The hunter knows no edge. The script puts a walking shadow back inside the stage's edge.
+- A guarding glove is gray (`game.set_out`), and a hunter does not chase or touch a gray glove.
 
-- `game.spawn_pickup` puts an item at a random place in the ring, by the `ITEMS` level. An item goes away after
-  a while (`game.remove_pickup`).
-- For an item with a meaning of the mod's own, such as one that takes damage away: `before_pickup` gives `false`
-  and notes the player and the kind. `on_frame` then removes the pick-up and applies the effect.
-- Which kinds each arena's banks hold is not known yet. `tests/probe1.lua` tries each kind.
+### Items and marks
 
-### The shadow, a fighter for a player alone
+- An item is one of the game's pick-ups, put at a random place inside the stage's edge.
+- `before_pickup` notes who touched which kind. Two kinds have a meaning of the mod's own: the hook stops the game's
+  effect, and `on_frame` removes the pick-up and applies the mod's effect.
+- The ring's marks are pick-ups that `before_pickup` never lets a glove take.
+- A level takes 128 pick-ups while it runs, and a removed pick-up keeps its place. With little room left at a match's
+  end, the next match is in the next stage.
 
-- With one player and `SHADOW` on, a hunter (`game.hunter`) fights as a computer player. Its difficulty is the
-  option's value.
-- `game.hunter_touch` is its hit. The script keeps the shadow's damage. A hit on it moves it along a path that
-  the script works out, by `game.hunter` with a new place each frame, with `game.ground` for the landing.
-- This is not tried yet. If the hunter cannot be moved like this, the mode needs two players.
+### The next stage
 
-### The screen
+- `game.pod_next` moves the players only while a pod race is on. The mod turns a race on in the frame of its request
+  (`game.pod(true, 1, 0, 1)`). The players move before the race's grid.
 
-- `game.board`: one line for each fighter, up to 8, with `{N}` for the name, the damage and the stocks or score.
-- `game.hud_text`: each player's own damage, large, colored from white to red as it grows. The timer at the top.
-- The font has no percent sign. The damage shows as a number alone.
+## What was measured
 
-## Findings
+All in the real game, with the runner in `tests/`.
 
-- `tools/game.sh` makes a folder `game/` next to the file `GAME`. On Windows the two names are the same, and the
-  tool fails. Under WSL or Linux it works.
-- A level of the mod's own needs Glovebox's `gbtool`, which needs Rust. This computer has none. The mod is a
-  script alone for that reason.
-- This computer has no MinGW, no Wine and no SDL2 development files. Only the Linux engine library and the tests
-  without a window build here.
-- `tests/brawlrun.c` builds and runs. Levels 13 and 38 start with `bosses=off`, the script is active, and a run of
-  520 frames with one player gives 0 desyncs and 0 hash mismatches.
-- `game.log` printed nothing in the runner. The engine library may keep the log quiet (`port_log_quiet` in
-  `weemitt/src/port/libultra.c`). Set it to 0 in the runner, or read results from the script's globals.
-- The runner prints the script's globals `R0` to `R39`. `G64LuaGlobal` gives -1 for a global that is not set.
-- `game.push` adds to the glove's speed once, at most 200 for each part (`G64RulesPush` in
-  `weemitt/src/game/g64rules.c`). How far one push carries a glove on the ground and in the air is not measured
-  yet.
-- `slap` is the game's `HAND_WHACK`. It is not known yet whether B starts it with no ball near the glove. If it
-  does not, read B from `game.buttons`.
-- `slam` starts with Z in the air. `cartwheel` starts on the ground when Z is let go within 5 frames of its press.
+- A glove runs 7 units a frame. A jump rises 31 units, a double jump 57.
+- `game.push` along the ground: the game takes the speed away within 3 frames. A push of 30 moves the glove 24
+  units. A push in each frame gives at most 14 units a frame.
+- `game.push` upward: a push of 8 rises 23 units and a push of 12 rises 54. From about 15, the game limits the speed
+  after the first frame: a push of 20 rises 120, 40 rises 140, 100 rises 200, 200 rises 300.
+- `game.place` in each frame moves a glove at any speed and leaves its height to the game.
+- The arenas of levels 13, 18 and 33 are floors over a drop, with unseen walls at the edge. A glove that is placed
+  past the wall falls. The game's death comes about 215 units below the floor, and the glove is back 4 seconds
+  later.
+- Level 13 has more ground outside its bowl, from about 500 units out. Level 23's sea holds a glove up at a height
+  of -38.
+- Level 38 is flat for more than 1,200 units each way.
+- Every arena takes the pick-up kinds 0 to 6, 13 and 14.
+- Without the ball near, B and B in the air start no action of the game. Z on the ground starts `cartwheel`, Z in
+  the air `slam`, and A in the air `double_jump`.
+- With the ball: B is `bounce`, B then A is `air_slap` (the ball leaves at 15 units a frame), a held B is `throw`
+  (straight up without the stick), and A is `lob`.
+- A glove that is placed into its ball pushes the ball through the floor.
+- The stick is turned by the camera. The same stick input walks a glove in a circle in an arena whose camera turns.
 
 ## Gaps in what a script can do
 
-- No call reads a glove's facing or its speed.
-- No call sets a glove's speed. `game.push` only adds to it.
-- No call draws a mark in the level, such as the ring's edge.
-- No call adds solid ground or a platform. `game.move_platform` moves the level's own.
-- No computer player. The hunter is the nearest thing.
-- The font has no percent sign.
-- The screens hold 32 items in all, shared by every player.
-- A pick-up's own effect cannot be changed. The way round is `before_pickup` with `game.remove_pickup`.
+These are the mod's main result. Each one names what the mod did in its place.
 
-## Next steps
+| Gap | What the mod does |
+| --- | --- |
+| No call reads a glove's facing, its speed or the stick | It keeps the way the glove last moved. A glove that stands still after a launch may face the wrong way |
+| No call starts an animation or a move of the glove. B without the ball does nothing in the game | The quick hit, the smash and the guard have no animation. The glove lunges, and the player's own screen shows a bar |
+| No call plays a sound | Hits are silent |
+| No call sets a glove's speed, and the game takes a push along the ground away at once | The script moves a launched glove with `game.place`, which goes through walls |
+| No call makes a glove let go of its ball, or takes a ball out of play | `game.disguise` on and off, 2 frames. The glove cannot be seen for those frames |
+| `game.place` on a glove that holds its ball is pulled back, and a glove placed into a ball pushes it through the floor | The glove lets go first, and comes in from above |
+| `game.pod_next` works only while a pod race is on. The reference does not say so | The mod turns a pod race on for the request. A plain call to move every player to a level is missing |
+| No call draws a mark in the level, such as a ring's edge | Pick-ups that cannot be taken. They cost 20 of the level's 128 pick-ups |
+| A removed pick-up keeps its place among the level's 128, and a script cannot start its level again | The next match is in the next stage when little room is left |
+| No call adds solid ground or a platform | The stages are the game's arenas as they are |
+| No computer player. The hunter cannot be told where to go, when to stop, or to stay on a floor | The script puts a walking shadow back inside the edge, and makes its touch a hit. A shadow does not guard, jump or use items |
+| A hunter's own height and falls are the game's | During a launch the script moves the hunter itself in each frame |
+| No text or mark over a glove. `game.ball_text` follows the ball | Each fighter's damage is on the board and on the player's own screen only |
+| The only way to mark a glove is gray (`game.set_out`), which also takes its input and hides it from hunters | The guard is gray. A shadow cannot hit a guard |
+| The game's own counts (hearts, garibs, lives) cannot be hidden | They stay on the screen and mean nothing in the mod |
+| The font has no percent sign | The damage is a number alone |
+| The screens hold 32 items for all players together | Each player gets 2 or 3 items. With 16 players it would not fit |
+| A pick-up's own effect cannot be changed | `before_pickup` stops it, and the script removes the pick-up |
+| The reference does not say what `on_pickup` passes | The mod uses `before_pickup`, which gets the kind |
+| The window program drops text past about 180 characters a frame (found by the Three Dawns mod) | The board's lines are short. With 8 fighters the board may still lose text. Not checked in the window with 8 players |
+| A hook may call almost nothing | The hooks set variables, and `on_frame` acts a frame later |
 
-1. Make the runner show the log. Run `tests/probe1.lua` in the six arenas: the start, the ground on a grid, the
-   platforms, and the pick-up kinds that each arena takes.
-2. Measure `game.push` on the ground and in the air. Find which inputs give `slap`, `slam` and `cartwheel` with
-   no ball near.
-3. Write the stage table and `script.lua`.
-4. Write the test `tests/ringout.c` in the form of the game's `tests/rom/rules.c`: hits, launches, a ring-out, the
-   credit, both modes, the sudden death, items, a late joiner, 0 desyncs and 0 hash mismatches.
-5. Play it in the window. Write the README and list every string of the screen in the pull request.
+Another thread adds a call for a glove's facing to the game. This mod would use it for the hits' direction.
+
+## Findings on the tools
+
+- `game.log` prints nothing in the engine library unless the engine's option `verbose` is set. The runner sets it
+  with `BRAWL_LOG`.
+- `tools/run.sh` starts in the hub: the window program does not use a pack's `start=` with `--pack`. The mod sends
+  the players on from the hub.
+- `tools/game.sh` makes a folder `game/` next to the file `GAME`. On Windows the two names are the same, and the tool
+  fails. Under WSL or Linux it works.
+- The Windows build of the engine library needs SDL2 for MinGW (`weemitt/tools/build_sdl_mingw.sh x86_64`), also for
+  a program without a window.
+- The runner cannot add a player during a game or take one away.
+
+## What is left
+
+- Play it with people and set the numbers by feel: the launch sizes, the stun, the shadows' pauses.
+- Test a player who joins and one who leaves during a match.
+- Try the game's own spells from items in a fight: speed, vanish and the rotor blades.
+- With a call for the facing, an animation and a sound, the mod's own hits could look and sound like hits.

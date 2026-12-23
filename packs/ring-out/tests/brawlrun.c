@@ -11,6 +11,7 @@
 
 #include "src/client/instances.h"
 #include "src/client/bossfree.h"
+#include "src/rollback/engine_game.h"
 
 int G64Level(void);
 int G64LuaActive(void);
@@ -188,6 +189,8 @@ int main(int argc, char **argv) {
     for (p = 0; p < n; p++)
         desyncs += g64_iclient_desyncs(player[p]);
     rb_engine_game_enter(g64_iclient_game(player[0]));
+    /* The state's hash is the same on Linux and Windows for the same game. */
+    printf("HASH %016llx\n", (unsigned long long)rb_engine_game_hash(g64_iclient_game(player[0])));
     printf("END level %d active %d shown0 '%s' desyncs %u matches %u mismatches %u\n", G64Level(), G64LuaActive(),
            G64LuaShown(0), desyncs, g64_ihost_hash_matches(host), g64_ihost_hash_mismatches(host));
     {
