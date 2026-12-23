@@ -663,7 +663,6 @@ local function drawRide(flash)
   end
   hudSig = sig
   game.hud_clear()
-  game.hud_text(-1, 160, 12, COURSES[course].name, 0xFFFFFF)
   for p = 0, 15 do
     local s = players[p]
     if s then
@@ -909,7 +908,6 @@ end
 local function ridePlayer(p, s, dist, f)
   local d = dist - s.seat * GAP
   local rx, ry, rz = railAt(d)
-  -- The stick turns and tilts the camera. Z raises the viewfinder, and the camera turns slower. C-down looks ahead.
   s.cam = s.now & Z ~= 0
   local sx, sy = game.stick(p)
   if sx then
@@ -957,7 +955,6 @@ local function ridePlayer(p, s, dist, f)
       end
     end
     if pressed(p, s, B) and s.item > 0 and s.wait == 0 then
-      -- The item flies along the view and lands where it meets the ground.
       for step = 2, 20 do
         local far = step * 20
         local tx, ty, tz = ex + v.fx * far, ey + v.fy * far, ez + v.fz * far
