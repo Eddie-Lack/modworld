@@ -350,7 +350,8 @@ games[2] = {
         S.calls = S.calls + 1
         S.want = game.random(2)
         S.state = "call"
-        S.until_ = f + math.max(9, 30 - S.calls)
+        -- The shortest call is 14 frames: an online player's press comes a few frames late.
+        S.until_ = f + math.max(14, 30 - S.calls)
         S.answer = {}
       end
       return

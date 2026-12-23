@@ -363,7 +363,12 @@ static void buttons(void) {
     for (p = 0; p < players && p < 4; p++) {
         char name[16];
         if (game == 2) {
-            int want = num("tWant"), calls = num("tCalls");
+            /* Each player answers what their own machine shows. */
+            int want, calls;
+            in_game(p);
+            want = num("tWant");
+            calls = num("tCalls");
+            first();
             if (want > 0 && answered[p] != calls && skill[p] > 0) {
                 int right = calls <= skill[p];
                 press[p] = (want == 1) == right ? A : B;
