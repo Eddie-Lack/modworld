@@ -6,12 +6,13 @@
  *   INPUTS  a file of lines "PLAYER FROM TO BUTTONS X Y": the player holds the buttons (hex) and the stick from frame
  *           FROM up to, not including, frame TO.
  * Every 20 frames it prints the text global tdLine of machine 0 when it changed. At the end it prints the text globals
- * tdOut1 to tdOut9 of both machines, the count of stops, and the hash checks. It exits with 1 when the machines
- * differ, when a script stopped, or when the global tdFail is not 0. */
+ * tdOut1 to tdOut40 of both machines, the count of stops, and the hash checks. It exits with 1 when the machines
+ * differ, when a script stopped (it prints why), or when the global tdFail is not 0. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "../../src/client/bossfree.h"
 #include "../../src/client/instances.h"
 
 int G64LuaActive(void);
@@ -20,6 +21,7 @@ unsigned G64LuaStops(void);
 const char *G64LuaShown(int player);
 const char *G64LuaGlobalText(const char *name);
 void G64LuaWorkPeak(long long *frame, long long *hooks);
+const char *G64LuaStopLine(void);
 
 #define PLAYERS 2
 #define LATENCY 2
@@ -193,14 +195,34 @@ int main(int argc, char **argv) {
     boot = malloc(engine_state_size(e));
     engine_save(e, boot);
     rom = engine_rom(e, &romSize);
-    with = malloc(romSize + scriptSize + extraSize + 1);
-    memcpy(with, rom, romSize);
-    memcpy(with + romSize, script, scriptSize);
-    with[romSize + scriptSize] = '\n';
-    if (extra)
-        memcpy(with + romSize + scriptSize + 1, extra, extraSize);
-    engine_set_rom(e, with, romSize + scriptSize + 1 + extraSize);
+    {
+        /* The pack has bosses=off: the boss arenas go after the script, as the client puts them (netplay.c). */
+        g64_boss_free arenas;
+        size_t end = romSize + scriptSize + 1 + extraSize, at = (end + 7) & ~(size_t)7;
+        memset(&arenas, 0, sizeof arenas);
+        if (g64_boss_free_make(rom, romSize, -1, &arenas) != NULL) {
+            printf("FAIL the boss arenas were not made\n");
+            return 1;
+        }
+        with = calloc(1, arenas.count ? at + arenas.dataSize : end);
+        memcpy(with, rom, romSize);
+        memcpy(with + romSize, script, scriptSize);
+        with[romSize + scriptSize] = '\n';
+        if (extra)
+            memcpy(with + romSize + scriptSize + 1, extra, extraSize);
+        g64_instances_boss_free(-1, 0, 0);
+        for (p = 0; p < arenas.count; p++)
+            g64_instances_boss_free(arenas.level[p], (unsigned)(at + arenas.at[p]), (unsigned)arenas.size[p]);
+        if (arenas.count) {
+            memcpy(with + at, arenas.data, arenas.dataSize);
+            end = at + arenas.dataSize;
+        }
+        g64_boss_free_release(&arenas);
+        engine_set_rom(e, with, end);
+    }
     g64_instances_pack_script((unsigned)romSize, (unsigned)(scriptSize + 1 + extraSize));
+    /* The session's seed, as the client gives it to every game. */
+    g64_instances_canvas(0, 0x5EED1234u);
     memset(none, 0, sizeof none);
     host = g64_ihost_new_with(e, boot, PLAYERS, 3u, none, level, DEADLINE, host_send, NULL);
     for (p = 0; p < PLAYERS; p++) {
@@ -223,14 +245,19 @@ int main(int argc, char **argv) {
                 snprintf(last, sizeof last, "%s", line);
                 printf("%6d %s\n", f + 1, last);
             }
+            /* A stopped script ends the run. */
+            if (G64LuaStops())
+                break;
         }
     }
     for (p = 0; p < PLAYERS; p++) {
         if (!in_game(p))
             continue;
         printf("machine %d: active %d, stops %u, tdFail %.0f\n", p, G64LuaActive(), G64LuaStops(), G64LuaGlobal("tdFail"));
+        if (G64LuaStops())
+            printf("  %s\n", G64LuaStopLine());
         failed |= G64LuaStops() != 0 || G64LuaGlobal("tdFail") != 0;
-        for (i = 1; i <= 9; i++) {
+        for (i = 1; i <= 40; i++) {
             const char *text;
             snprintf(name, sizeof name, "tdOut%d", i);
             text = G64LuaGlobalText(name);

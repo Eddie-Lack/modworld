@@ -1,4 +1,1030 @@
--- Tower Defense: not written yet. docs/notes.md holds the design, what was found, and the next steps.
+-- Tower Defense: a co-op tower defense in the empty Space arena (level 38 without its boss).
+--
+-- Creeps walk a fixed path in waves. The players build towers beside the path. A kill pays gold to the tower's
+-- owner. Gold buys towers and upgrades. A creep that reaches the end takes one of the team's lives and walks the
+-- path again. The team wins when the last wave is beaten, and loses when the lives are gone.
+--
+-- Each wave may have an element, and four of the six towers have one. An element does more damage to the element
+-- it beats, and less to the element that beats it. Each player picks an element at the start and after every boss.
+-- A pick raises that element by one level, and a tower of an element goes no higher than its owner's level.
+--
+-- The game gives a level at most 30 enemies in its whole life, so the creeps are a pool: the script makes them
+-- once, keeps beaten ones in a pen far away, and sends them again. A tower is one of the game's pick-ups, which
+-- no glove may take here. docs/notes.md has the design and what the game lacks for this mode.
+
+local LEVEL = 38
+
+---- The host's options. The menu reads these calls from the text, so each is written with plain values.
+
+local function optWaves()
+  return game.option(0, "WAVES", 20, 10, 30, 10)
+end
+local function optLives()
+  return game.option(1, "LIVES", 30, 10, 100, 10)
+end
+local function optDifficulty()
+  return game.option(2, "DIFFICULTY", 1, 0, 3, 1, "EASY|NORMAL|HARD|EXPERT")
+end
+local function optBuildTime()
+  return game.option(3, "BUILD TIME", 20, 5, 60, 5, "S") * 20
+end
+local function optGold()
+  return game.option(4, "START GOLD", 100, 50, 300, 50)
+end
+local function optMap()
+  return game.option(5, "MAP", 0, 0, 2, 1, "SNAKE|SPIRAL|ZIGZAG")
+end
+local function optView()
+  return game.option(6, "VIEW", 2, 0, 2, 1, "NORMAL|FAR|TOP")
+end
+local function optInterest()
+  return game.option(7, "INTEREST", 1, 0, 1, 1, "OFF|ON")
+end
+
+---- The rules' numbers. All are this mod's own.
+
+local SETUP = 110         -- the frame the game is set up: the gloves have their control by then
+local FIRST_BUILD = 600   -- the build time before wave 1, in frames
+local OVER_TIME = 400     -- frames from the game's end to the next game
+local INTEREST_TIME = 400 -- frames between two payments of interest
+local INTEREST = 4        -- percent of a player's gold
+local SELL = 70           -- percent of a tower's price that a sale gives back
+local STRONG, WEAK = 1.75, 0.5
+local BASE_HEALTH = 34
+local GROWTH = 1.19       -- a wave's health over the wave before
+local GRID = 20           -- towers stand on a grid of this size
+local PATH_CLEAR = 20     -- a tower's least distance from the path's middle
+local TOWER_CLEAR = 19    -- and from another tower
+local NEAR = 14           -- a glove this near a tower stands at it
+local HOLD = 20           -- frames of L held that sell
+local PICKUPS = 128       -- the pick-ups a level takes in its whole life: the path's marks and every tower built
+local SAFE = 60           -- the enemies stand still while a glove or ball is this near a creep
+local PEN = 1700
+
+-- The elements, in a circle: each beats the next.
+local ELEMENTS = {"TIDE", "EMBER", "MOSS", "SUN"}
+local COLORS = {0x50A0FF, 0xFF5030, 0x50E060, 0xFFE040}
+local PLAIN = 0xFFFFFF
+
+-- The towers. look is the pick-up kind that stands for the tower. Each level has its price (for the first level,
+-- the price to build), its damage, its range, the frames between two shots, and what its effect needs.
+local TOWERS = {
+  {name = "DART", element = 0, look = 0,
+   {cost = 40, damage = 8, range = 62, wait = 12},
+   {cost = 60, damage = 20, range = 66, wait = 12},
+   {cost = 150, damage = 50, range = 70, wait = 10}},
+  {name = "BOMB", element = 0, look = 1, splash = true,
+   {cost = 60, damage = 14, range = 66, wait = 36, reach = 28},
+   {cost = 90, damage = 34, range = 70, wait = 36, reach = 32},
+   {cost = 210, damage = 84, range = 74, wait = 34, reach = 36}},
+  {name = "TIDE", element = 1, look = 6, slow = true,
+   {cost = 70, damage = 6, range = 60, wait = 20, percent = 30, frames = 40},
+   {cost = 100, damage = 16, range = 64, wait = 20, percent = 40, frames = 50},
+   {cost = 220, damage = 40, range = 68, wait = 18, percent = 50, frames = 60}},
+  {name = "EMBER", element = 2, look = 4, burn = true,
+   {cost = 70, damage = 8, range = 60, wait = 24, tick = 3, frames = 80},
+   {cost = 100, damage = 18, range = 64, wait = 24, tick = 8, frames = 80},
+   {cost = 220, damage = 44, range = 68, wait = 22, tick = 20, frames = 80}},
+  {name = "MOSS", element = 3, look = 2, chain = true,
+   {cost = 70, damage = 8, range = 62, wait = 22, jumps = 2, reach = 42},
+   {cost = 100, damage = 20, range = 66, wait = 22, jumps = 3, reach = 46},
+   {cost = 220, damage = 48, range = 70, wait = 20, jumps = 4, reach = 50}},
+  {name = "SUN", element = 4, look = 5, strongest = true,
+   {cost = 80, damage = 44, range = 105, wait = 50},
+   {cost = 120, damage = 110, range = 112, wait = 50},
+   {cost = 260, damage = 270, range = 120, wait = 46}},
+}
+local MARK_LOOK = 14 -- the pick-up kind that marks the path's corners
+
+-- The kinds of wave. look is the enemy kinds that walk in it. health is a creep's share of the wave's base health.
+local KINDS = {
+  GRUNT = {look = {49}, count = 12, gap = 20, speed = 2.0, health = 1.0},
+  RUNNER = {look = {43}, count = 12, gap = 12, speed = 3.0, health = 0.6},
+  BRUTE = {look = {26}, count = 6, gap = 36, speed = 1.4, health = 2.4, armor = true},
+  FLYER = {look = {24}, count = 8, gap = 30, speed = 2.0, health = 0.9, flies = true},
+  SWARM = {look = {49, 43}, count = 24, gap = 8, speed = 2.3, health = 0.4},
+  BOSS = {look = {27}, count = 1, gap = 20, speed = 1.2, health = 16, boss = true},
+}
+-- The enemies the pool holds, by kind. Two more places stay free for an enemy that the game lost.
+local POOL = {{49, 9}, {43, 8}, {26, 5}, {24, 4}, {27, 2}}
+
+-- The waves, in a round of 20: the kind, the element (0 for none), and whether the creeps mend.
+local WAVES = {
+  {"GRUNT", 0}, {"RUNNER", 0}, {"GRUNT", 1}, {"BRUTE", 0}, {"BOSS", 2},
+  {"SWARM", 3}, {"FLYER", 0}, {"GRUNT", 4, true}, {"RUNNER", 2}, {"BOSS", 1},
+  {"BRUTE", 3}, {"SWARM", 4}, {"FLYER", 1}, {"GRUNT", 2, true}, {"BOSS", 3},
+  {"RUNNER", 4}, {"BRUTE", 1, true}, {"SWARM", 2}, {"FLYER", 3}, {"BOSS", 4},
+}
+
+-- The maps: the path's corners as x and z around the arena's middle.
+local MAPS = {
+  {-190, -160, 150, -160, 150, -80, -150, -80, -150, 0, 150, 0, 150, 80, -150, 80, -150, 160, 190, 160},
+  {-190, -160, 190, -160, 190, 160, -190, 160, -190, -80, 110, -80, 110, 80, -110, 80, -110, 0, 30, 0},
+  {-190, -160, 190, -80, -190, 0, 190, 80, -190, 160},
+}
+local BOUNDS_X, BOUNDS_Z = 230, 210
+local HOME_X, HOME_Z = 0, 40 -- where the gloves start
+
+---- The game's state
+
+local on = game.level() == LEVEL
+local G = {
+  phase = "wait",   -- wait, build, wave, won, lost
+  wave = 0,         -- the wave that runs, or the last one that ran
+  timer = 0,        -- the frame the build time ends, or the next game starts
+  lives = 0,
+  waves = 20,
+  builds = 0,       -- towers the game may still build
+  path = nil,       -- the corners: {x, z, d} with d the distance from the start
+  length = 0,
+  toSpawn = 0,      -- creeps of the wave that are not out yet
+  nextSpawn = 0,
+  alive = 0,        -- creeps of the wave on the path
+  total = 0,        -- the wave's health in all, for the bar
+  scale = 1,        -- the health and bounty for the number of players
+  speed = "normal",
+  interestAt = 0,
+  result = 0,
+}
+local players = {}  -- by player: gold, pick, levels, choice, held, message
+local towers = {}   -- the towers that stand
+local pool = {}     -- every enemy the script made: {k, look, creep or nil, lost}
+local creeps = {}   -- the creeps on the path, in the order they came out
+local scouts = {}   -- the pool's enemies that show the next wave's path in a build time
+
+local function int(x)
+  return math.floor(x)
+end
+
+local function waveRow(w)
+  return WAVES[(w - 1) % #WAVES + 1]
+end
+
+---- The path
+
+local function makePath(map)
+  local path, d = {}, 0
+  for i = 1, #map, 2 do
+    local x, z = map[i], map[i + 1]
+    if #path > 0 then
+      local last = path[#path]
+      d = d + ((x - last.x) ^ 2 + (z - last.z) ^ 2) ^ 0.5
+    end
+    path[#path + 1] = {x = x, z = z, d = d}
+  end
+  return path, d
+end
+
+-- The place at distance d along the path. A flyer goes straight from the first corner to the last.
+local function along(d, flies)
+  local path = G.path
+  if flies then
+    local a, b = path[1], path[#path]
+    local t = d / G.flight
+    return a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t
+  end
+  for i = 2, #path do
+    local b = path[i]
+    if d <= b.d or i == #path then
+      local a = path[i - 1]
+      local t = (d - a.d) / (b.d - a.d)
+      return a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t
+    end
+  end
+end
+
+-- The square of the distance from a place to the path's middle line.
+local function pathDistance2(x, z)
+  local best = 1e12
+  local path = G.path
+  for i = 2, #path do
+    local a, b = path[i - 1], path[i]
+    local dx, dz = b.x - a.x, b.z - a.z
+    local t = ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz)
+    if t < 0 then t = 0 elseif t > 1 then t = 1 end
+    local ex, ez = a.x + dx * t - x, a.z + dz * t - z
+    local d2 = ex * ex + ez * ez
+    if d2 < best then best = d2 end
+  end
+  return best
+end
+
+---- The pool of enemies
+
+local function penPlace(i)
+  return PEN + i * 30, 5, PEN
+end
+
+local function toPen(slot)
+  local x, y, z = penPlace(slot.i)
+  game.move_enemy(slot.k, x, y, z)
+  slot.creep = nil
+  slot.scout = nil
+end
+
+local function makePool()
+  local i = 0
+  for _, row in ipairs(POOL) do
+    for _ = 1, row[2] do
+      i = i + 1
+      local x, y, z = penPlace(i)
+      local k = game.spawn_enemy(row[1], x, y, z)
+      if k then
+        pool[#pool + 1] = {k = k, look = row[1], i = i}
+      end
+    end
+  end
+end
+
+-- A free enemy of a kind, or nothing.
+local function freeSlot(look)
+  for _, slot in ipairs(pool) do
+    if slot.look == look and not slot.lost and not slot.creep and not slot.scout then
+      return slot
+    end
+  end
+end
+
+-- Puts a slot's enemy at a place. The enemy keeps its own offset from its home, so the home moves by what is
+-- missing.
+local function pin(slot, x, y, z)
+  local ex, _, ez, _, live = game.enemy(slot.k)
+  if not ex then
+    return
+  end
+  slot.hx = (slot.hx or x) + (x - ex)
+  slot.hz = (slot.hz or z) + (z - ez)
+  if not live or slot.hx ~= slot.hx then
+    slot.hx, slot.hz = x, z
+  end
+  game.move_enemy(slot.k, slot.hx, y, slot.hz)
+end
+
+---- Players
+
+local function playerCount()
+  local n = 0
+  for p = 0, 15 do
+    if game.has_player(p) then
+      n = n + 1
+    end
+  end
+  return n
+end
+
+-- The picks a player has had by now: one at the start and one after each boss.
+local function picksDue()
+  local n = 1
+  for w = 1, G.wave do
+    if KINDS[waveRow(w)[1]].boss and (w < G.wave or G.phase ~= "wave") then
+      n = n + 1
+    end
+  end
+  return n
+end
+
+local function addPlayer(p)
+  if players[p] then
+    return
+  end
+  local late = G.wave > 0 and 30 * (G.wave - 1) or 0
+  players[p] = {gold = optGold() + late, levels = {0, 0, 0, 0}, picks = picksDue(), pick = 1, choice = 1, held = 0,
+                last = 0, message = "", messageUntil = 0, flash = 0}
+  if G.phase ~= "wait" then
+    players[p].placeUntil = game.frame() + 3
+    game.legend_show(p, true)
+  end
+end
+
+-- A glove that holds its ball is pulled back toward it for a frame, so the glove is put at its start for a few
+-- frames. The ball stays where it was.
+local function toHome(p)
+  game.place(p, HOME_X + (p % 4) * 24 - 36, 9, HOME_Z + (p // 4) * 24)
+end
+
+local function say(p, text)
+  local s = players[p]
+  s.message = text
+  s.messageUntil = game.frame() + 40
+end
+
+-- The tower kinds a player may build: the two plain ones, and each element's once it is picked.
+local function mayBuild(s, kind)
+  local e = TOWERS[kind].element
+  return e == 0 or s.levels[e] > 0
+end
+
+local function nextChoice(s)
+  for _ = 1, #TOWERS do
+    s.choice = s.choice % #TOWERS + 1
+    if mayBuild(s, s.choice) then
+      return
+    end
+  end
+end
+
+local function nextPick(s)
+  for _ = 1, #ELEMENTS do
+    s.pick = s.pick % #ELEMENTS + 1
+    if s.levels[s.pick] < 3 then
+      return
+    end
+  end
+end
+
+---- Towers
+
+local function spent(t)
+  local sum = 0
+  for level = 1, t.level do
+    sum = sum + TOWERS[t.kind][level].cost
+  end
+  return sum
+end
+
+-- The tower a place stands at, or nothing.
+local function towerAt(x, z, reach)
+  local best, bestD = nil, reach * reach
+  for _, t in ipairs(towers) do
+    local d = (t.x - x) ^ 2 + (t.z - z) ^ 2
+    if d < bestD then
+      best, bestD = t, d
+    end
+  end
+  return best
+end
+
+local function build(p, x, z)
+  local s = players[p]
+  local def = TOWERS[s.choice]
+  local gx, gz = int(x / GRID + 0.5) * GRID, int(z / GRID + 0.5) * GRID
+  if not mayBuild(s, s.choice) then
+    return say(p, "NO " .. def.name)
+  end
+  if gx < -BOUNDS_X or gx > BOUNDS_X or gz < -BOUNDS_Z or gz > BOUNDS_Z then
+    return say(p, "OUTSIDE")
+  end
+  if pathDistance2(gx, gz) < PATH_CLEAR * PATH_CLEAR then
+    return say(p, "PATH")
+  end
+  if towerAt(gx, gz, TOWER_CLEAR) then
+    return say(p, "TAKEN")
+  end
+  if G.builds <= 0 then
+    return say(p, "NO BUILDS LEFT")
+  end
+  if s.gold < def[1].cost then
+    return say(p, "NO GOLD")
+  end
+  if not game.spawn_pickup(def.look, gx, 12, gz, 30000) then
+    return say(p, "NO BUILDS LEFT")
+  end
+  G.builds = G.builds - 1
+  s.gold = s.gold - def[1].cost
+  towers[#towers + 1] = {kind = s.choice, level = 1, x = gx, z = gz, owner = p, ready = 0,
+                         pickup = game.pickup_count() - 1}
+end
+
+local function upgrade(p, t)
+  local s = players[p]
+  local def = TOWERS[t.kind]
+  if t.owner ~= p then
+    return say(p, "NOT YOURS")
+  end
+  if t.level >= 3 then
+    return say(p, "TOP LEVEL")
+  end
+  if def.element > 0 and s.levels[def.element] <= t.level then
+    return say(p, "NO " .. def.name .. " " .. (t.level + 1))
+  end
+  local cost = def[t.level + 1].cost
+  if s.gold < cost then
+    return say(p, "NO GOLD")
+  end
+  s.gold = s.gold - cost
+  t.level = t.level + 1
+end
+
+local function sell(p, t)
+  if t.owner ~= p then
+    return say(p, "NOT YOURS")
+  end
+  for i, other in ipairs(towers) do
+    if other == t then
+      table.remove(towers, i)
+      break
+    end
+  end
+  game.remove_pickup(t.pickup)
+  players[p].gold = players[p].gold + spent(t) * SELL // 100
+end
+
+---- Creeps
+
+local function multiplier(towerElement, creepElement)
+  if towerElement == 0 or creepElement == 0 then
+    return 1
+  end
+  if towerElement % 4 + 1 == creepElement then
+    return STRONG
+  end
+  if creepElement % 4 + 1 == towerElement then
+    return WEAK
+  end
+  return 1
+end
+
+local function pay(owner, gold)
+  if game.has_player(owner) and players[owner] then
+    players[owner].gold = players[owner].gold + gold
+    return
+  end
+  -- The owner has left: the players who are here share it.
+  local n = playerCount()
+  for p = 0, 15 do
+    if game.has_player(p) and players[p] then
+      players[p].gold = players[p].gold + gold // n
+    end
+  end
+end
+
+local function removeCreep(c)
+  for i, other in ipairs(creeps) do
+    if other == c then
+      table.remove(creeps, i)
+      break
+    end
+  end
+  toPen(c.slot)
+  G.alive = G.alive - 1
+end
+
+-- Takes health from a creep for a tower's owner. Armor takes a part off each hit.
+local function hit(c, damage, element, owner)
+  if c.health <= 0 then
+    return
+  end
+  damage = damage * multiplier(element, c.element)
+  if c.armor > 0 then
+    damage = damage - c.armor
+    if damage < 1 then damage = 1 end
+  end
+  c.health = c.health - damage
+  c.hop = game.frame() + 2
+  if c.health <= 0 then
+    pay(owner, c.bounty)
+    removeCreep(c)
+  end
+end
+
+-- The creep a tower shoots: the one that is farthest along in its range, or the one with the most health.
+local function target(t, range, strongest)
+  local best, bestScore = nil, -1
+  local r2 = range * range
+  for _, c in ipairs(creeps) do
+    if (c.x - t.x) ^ 2 + (c.z - t.z) ^ 2 <= r2 then
+      local score = strongest and c.health or c.d + c.laps * 100000
+      if score > bestScore then
+        best, bestScore = c, score
+      end
+    end
+  end
+  return best
+end
+
+local function shoot(t)
+  local def = TOWERS[t.kind]
+  local row = def[t.level]
+  local c = target(t, row.range, def.strongest)
+  if not c then
+    return
+  end
+  t.ready = game.frame() + row.wait
+  local e, owner = def.element, t.owner
+  if def.splash then
+    local x, z, r2 = c.x, c.z, row.reach * row.reach
+    for i = #creeps, 1, -1 do
+      local other = creeps[i]
+      if (other.x - x) ^ 2 + (other.z - z) ^ 2 <= r2 then
+        hit(other, row.damage, e, owner)
+      end
+    end
+  elseif def.chain then
+    local done = {[c] = true}
+    local from = c
+    hit(c, row.damage, e, owner)
+    for _ = 1, row.jumps do
+      local nextOne, bestD = nil, row.reach * row.reach
+      for _, other in ipairs(creeps) do
+        if not done[other] then
+          local d = (other.x - from.x) ^ 2 + (other.z - from.z) ^ 2
+          if d <= bestD then
+            nextOne, bestD = other, d
+          end
+        end
+      end
+      if not nextOne then
+        break
+      end
+      done[nextOne] = true
+      from = nextOne
+      hit(nextOne, row.damage, e, owner)
+    end
+  else
+    if def.slow and row.percent >= c.slow then
+      c.slow = row.percent
+      c.slowUntil = game.frame() + row.frames
+    end
+    if def.burn and row.tick >= c.burn then
+      c.burn = row.tick
+      c.burnUntil = game.frame() + row.frames
+      c.burnOwner = owner
+    end
+    hit(c, row.damage, e, owner)
+  end
+end
+
+-- The health of one creep of wave w, before the kind's share.
+local function waveHealth(w)
+  local difficulty = ({0.7, 1, 1.35, 1.8})[optDifficulty() + 1]
+  return BASE_HEALTH * GROWTH ^ (w - 1) * difficulty * G.scale
+end
+
+local function spawnCreep()
+  local row = waveRow(G.wave)
+  local kind = KINDS[row[1]]
+  local n = kind.count - G.toSpawn
+  local slot = freeSlot(kind.look[n % #kind.look + 1])
+  if not slot then
+    return false
+  end
+  local health = waveHealth(G.wave) * kind.health
+  local bounty = int((60 + 13 * G.wave) * G.scale) // kind.count
+  local c = {slot = slot, d = 0, laps = 0, health = health, max = health, element = row[2],
+             speed = kind.speed, flies = kind.flies, boss = kind.boss, mends = row[3],
+             armor = kind.armor and 2 + G.wave // 2 or 0, bounty = bounty < 1 and 1 or bounty,
+             slow = 0, slowUntil = 0, burn = 0, burnUntil = 0, hop = 0, x = 0, z = 0}
+  c.x, c.z = along(0, c.flies)
+  slot.creep = c
+  slot.hx, slot.hz = nil, nil
+  creeps[#creeps + 1] = c
+  G.alive = G.alive + 1
+  G.toSpawn = G.toSpawn - 1
+  return true
+end
+
+local function moveCreeps()
+  local f = game.frame()
+  for i = #creeps, 1, -1 do
+    local c = creeps[i]
+    local speed = c.speed
+    if c.slowUntil > f then
+      speed = speed * (100 - c.slow) / 100
+    else
+      c.slow = 0
+    end
+    if c.burnUntil > f then
+      if f % 10 == 0 then
+        hit(c, c.burn, 2, c.burnOwner)
+      end
+    else
+      c.burn = 0
+    end
+    if c.health > 0 then
+      if c.mends and f % 20 == 0 and c.health < c.max then
+        c.health = c.health + c.max * 0.02
+        if c.health > c.max then c.health = c.max end
+      end
+      c.d = c.d + speed
+      local length = c.flies and G.flight or G.length
+      if c.d >= length then
+        -- It reached the end: a life is gone, and it walks again.
+        c.d = c.d - length
+        c.laps = c.laps + 1
+        G.lives = G.lives - (c.boss and 5 or 1)
+        c.slot.hx, c.slot.hz = nil, nil
+      end
+      c.x, c.z = along(c.d, c.flies)
+      pin(c.slot, c.x, c.hop > f and 11 or 5, c.z)
+    end
+  end
+end
+
+---- Scouts: in a build time, a few of the next wave's enemies show its path. No tower shoots them.
+
+local function sendScouts()
+  local kind = KINDS[waveRow(G.wave + 1)[1]]
+  for i = 1, 3 do
+    local slot = freeSlot(kind.look[1])
+    if slot then
+      slot.scout = {d = -(i - 1) * 90, flies = kind.flies}
+      slot.hx, slot.hz = nil, nil
+      scouts[#scouts + 1] = slot
+    end
+  end
+end
+
+local function moveScouts()
+  for _, slot in ipairs(scouts) do
+    local s = slot.scout
+    local length = s.flies and G.flight or G.length
+    s.d = s.d + 3.5
+    if s.d >= length then
+      s.d = s.d - length
+      slot.hx, slot.hz = nil, nil
+    end
+    if s.d >= 0 then
+      local x, z = along(s.d, s.flies)
+      pin(slot, x, 5, z)
+    end
+  end
+end
+
+local function endScouts()
+  for _, slot in ipairs(scouts) do
+    toPen(slot)
+  end
+  scouts = {}
+end
+
+---- The game's course
+
+local function setup()
+  G.path, G.length = makePath(MAPS[optMap() + 1])
+  local a, b = G.path[1], G.path[#G.path]
+  G.flight = ((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2) ^ 0.5
+  for _, corner in ipairs(G.path) do
+    game.spawn_pickup(MARK_LOOK, corner.x, 12, corner.z, 30000)
+  end
+  G.builds = PICKUPS - game.pickup_count()
+  makePool()
+  G.lives = optLives()
+  G.waves = optWaves()
+  G.phase = "build"
+  G.timer = game.frame() + FIRST_BUILD
+  G.interestAt = game.frame() + FIRST_BUILD + INTEREST_TIME
+  game.no_hurt(true)
+  game.keep_ball(true)
+  game.ball_forms(0)
+  game.checkpoints(false)
+  game.pause_row("checkpoint", false)
+  game.legend(1, "[R] NEXT")
+  game.legend(2, "[L] BUILD  UP  PICK")
+  game.legend(3, "HOLD [L] SELL")
+  for p = 0, 15 do
+    if game.has_player(p) then
+      players[p] = nil
+      addPlayer(p)
+    end
+  end
+  sendScouts()
+end
+
+local function startWave()
+  endScouts()
+  G.wave = G.wave + 1
+  G.phase = "wave"
+  G.scale = 1 + 0.75 * (playerCount() - 1)
+  local kind = KINDS[waveRow(G.wave)[1]]
+  G.toSpawn = kind.count
+  G.nextSpawn = game.frame()
+  G.total = waveHealth(G.wave) * kind.health * kind.count
+end
+
+local function endGame(won)
+  G.phase = won and "won" or "lost"
+  G.timer = game.frame() + OVER_TIME
+  for i = #creeps, 1, -1 do
+    removeCreep(creeps[i])
+  end
+  endScouts()
+  game.add_session(won and 0 or 1, 1)
+end
+
+local function waveCleared()
+  local bonus = 20 + 4 * G.wave
+  local boss = KINDS[waveRow(G.wave)[1]].boss
+  for p = 0, 15 do
+    local s = players[p]
+    if s and game.has_player(p) then
+      s.gold = s.gold + bonus
+      if boss and G.wave < G.waves then
+        s.picks = s.picks + 1
+      end
+    end
+  end
+  if G.wave >= G.waves then
+    return endGame(true)
+  end
+  G.phase = "build"
+  G.timer = game.frame() + optBuildTime()
+  sendScouts()
+end
+
+local function interest()
+  if optInterest() == 0 then
+    return
+  end
+  for p = 0, 15 do
+    local s = players[p]
+    if s and game.has_player(p) then
+      local more = s.gold * INTEREST // 100
+      if more > 0 then
+        s.gold = s.gold + more
+        s.flash = game.frame() + 30
+      end
+    end
+  end
+end
+
+-- The next game: the level starts again, through a change of the level's height by one hundredth. A new level
+-- has all of its enemies and pick-ups to give again.
+local function restart()
+  local x, y, z = game.scale()
+  game.set_scale(x, y % 2 == 0 and y + 1 or y - 1, z)
+end
+
+---- The players' buttons
+
+local L, R = 0x0020, 0x0010
+
+local function buttons(p)
+  local s = players[p]
+  local now = game.buttons(p) or 0
+  local pressed = now & ~s.last
+  local released = s.last & ~now
+  s.last = now
+  if G.phase == "won" or G.phase == "lost" or G.phase == "wait" then
+    return
+  end
+  if s.picks > 0 then
+    if s.levels[s.pick] >= 3 then
+      nextPick(s)
+    end
+    if pressed & R ~= 0 then
+      nextPick(s)
+    elseif pressed & L ~= 0 then
+      s.levels[s.pick] = s.levels[s.pick] + 1
+      s.picks = s.picks - 1
+      s.held = -1
+    end
+    return
+  end
+  if pressed & R ~= 0 then
+    nextChoice(s)
+  end
+  local x, _, z = game.pos(p)
+  local t = towerAt(x, z, NEAR)
+  if now & L ~= 0 then
+    if s.held >= 0 then
+      s.held = s.held + 1
+      if t and s.held == HOLD then
+        sell(p, t)
+        s.held = -1
+      end
+    end
+  else
+    if released & L ~= 0 and s.held > 0 then
+      if t then
+        upgrade(p, t)
+      else
+        build(p, x, z)
+      end
+    end
+    s.held = 0
+  end
+end
+
+---- The enemies stand still while a glove or a ball is near a creep: then no glove can hit one.
+
+local function guard()
+  local near = false
+  local s2 = SAFE * SAFE
+  for p = 0, 15 do
+    if game.has_player(p) then
+      local x, _, z = game.pos(p)
+      local bx, _, bz = game.ball_pos(p)
+      for _, slot in ipairs(pool) do
+        local c = slot.creep
+        local sx, sz
+        if c then
+          sx, sz = c.x, c.z
+        elseif slot.scout and slot.scout.d >= 0 then
+          sx, sz = along(slot.scout.d, slot.scout.flies)
+        end
+        if sx and ((sx - x) ^ 2 + (sz - z) ^ 2 < s2 or (bx and (sx - bx) ^ 2 + (sz - bz) ^ 2 < s2)) then
+          near = true
+          break
+        end
+      end
+    end
+    if near then
+      break
+    end
+  end
+  local speed = near and "frozen" or "normal"
+  if speed ~= G.speed then
+    G.speed = speed
+    game.enemy_speed(speed)
+  end
+end
+
+---- The screen
+
+local function waveText(w)
+  local row = waveRow(w)
+  local text = row[1]
+  if row[2] > 0 then
+    text = text .. " " .. ELEMENTS[row[2]]
+  end
+  if row[3] then
+    text = text .. " MEND"
+  end
+  if KINDS[row[1]].armor then
+    text = text .. " ARMOR"
+  end
+  return text
+end
+
+local function draw()
+  local f = game.frame()
+  game.board(1, "LIVES " .. (G.lives > 0 and G.lives or 0) .. "  WAVE " .. G.wave .. "/" .. G.waves)
+  if G.phase == "build" then
+    game.board(2, "NEXT " .. waveText(G.wave + 1))
+    game.board(3, "IN " .. (G.timer - f) // 20 + 1)
+  elseif G.phase == "wave" then
+    game.board(2, waveText(G.wave))
+    game.board(3, "LEFT " .. G.alive + G.toSpawn)
+  elseif G.phase == "won" then
+    game.board(2, "VICTORY")
+    game.board(3, "")
+  elseif G.phase == "lost" then
+    game.board(2, "DEFEAT")
+    game.board(3, "")
+  end
+  game.board(4, "BUILDS " .. G.builds)
+  -- The game draws only about 180 characters of text in a frame, so the count of games shows between games.
+  if G.phase ~= "wave" and (G.wave == 0 or G.phase ~= "build") then
+    game.board(5, "WON " .. game.session(0) .. "  LOST " .. game.session(1))
+  else
+    game.board(5, "")
+  end
+  game.hud_clear()
+  if G.phase == "wave" and G.total > 0 then
+    local sum = 0
+    for _, c in ipairs(creeps) do
+      sum = sum + c.health
+    end
+    local kind = KINDS[waveRow(G.wave)[1]]
+    sum = sum + G.toSpawn * waveHealth(G.wave) * kind.health
+    local e = waveRow(G.wave)[2]
+    local w = int(120 * sum / G.total)
+    if w > 120 then w = 120 end
+    game.hud_box(-1, 160, 226, 124, 8, 0x000000, 200)
+    if w > 0 then
+      game.hud_box(-1, 100 + w // 2, 226, w, 4, e > 0 and COLORS[e] or PLAIN, 255)
+    end
+  end
+  for p = 0, 15 do
+    local s = players[p]
+    if s and game.has_player(p) then
+      game.hud_text(p, 160, 212, "GOLD " .. s.gold, s.flash > f and 0x60FF60 or 0xFFD040)
+      local top, bottom
+      if s.picks > 0 and G.phase ~= "wait" then
+        top = "PICK " .. ELEMENTS[s.pick] .. " " .. (s.levels[s.pick] + 1)
+        bottom = ""
+        for e = 1, 4 do
+          bottom = bottom .. ELEMENTS[e] .. " " .. s.levels[e] .. "  "
+        end
+      else
+        local def = TOWERS[s.choice]
+        top = def.name .. "  COST " .. def[1].cost
+        local x, _, z = game.pos(p)
+        local t = towerAt(x, z, NEAR)
+        if s.messageUntil > f then
+          bottom = s.message
+        elseif t then
+          local tdef = TOWERS[t.kind]
+          bottom = tdef.name .. " " .. t.level .. "  P" .. (t.owner + 1)
+          if t.owner == p then
+            if t.level < 3 then
+              bottom = bottom .. "  UP " .. tdef[t.level + 1].cost
+            end
+            bottom = bottom .. "  SELL " .. spent(t) * SELL // 100
+          end
+        else
+          bottom = ""
+        end
+      end
+      game.show(p, top .. "\n" .. bottom, 12)
+    end
+  end
+end
+
+---- The game's calls
+
+function on_join(p)
+  if on and G.phase ~= "wait" then
+    addPlayer(p)
+  end
+end
+
+-- No glove takes a pick-up here: they are the towers and the path's marks.
+function before_pickup(p, kind)
+  if game.level() == LEVEL then
+    return false
+  end
+end
+
+-- An enemy that the game lost can't come back. Its place in the pool is gone, and a new enemy takes it while the
+-- level has room.
+function on_enemy_death(k, p)
+  if not on then
+    return
+  end
+  for _, slot in ipairs(pool) do
+    if slot.k == k and not slot.lost then
+      slot.lost = true
+      if slot.creep then
+        local c = slot.creep
+        for i, other in ipairs(creeps) do
+          if other == c then
+            table.remove(creeps, i)
+            G.alive = G.alive - 1
+            break
+          end
+        end
+        slot.creep = nil
+      end
+      slot.scout = nil
+      local x, y, z = penPlace(#pool + 1)
+      local fresh = game.spawn_enemy(slot.look, x, y, z)
+      if fresh then
+        pool[#pool + 1] = {k = fresh, look = slot.look, i = #pool + 1}
+      end
+      return
+    end
+  end
+end
 
 function on_frame()
+  if not on then
+    return
+  end
+  local f = game.frame()
+  if G.phase == "wait" then
+    if f >= SETUP and game.has_player(0) or f >= SETUP + 200 then
+      setup()
+    end
+    return
+  end
+  for p = 0, 15 do
+    if game.has_player(p) then
+      if not players[p] then
+        addPlayer(p)
+      end
+      if players[p].placeUntil and f <= players[p].placeUntil then
+        toHome(p)
+      end
+      buttons(p)
+    end
+  end
+  if G.phase == "build" then
+    moveScouts()
+    if f >= G.timer then
+      startWave()
+    end
+  elseif G.phase == "wave" then
+    if G.toSpawn > 0 and f >= G.nextSpawn and spawnCreep() then
+      G.nextSpawn = f + KINDS[waveRow(G.wave)[1]].gap
+    end
+    for _, t in ipairs(towers) do
+      if f >= t.ready and #creeps > 0 then
+        shoot(t)
+      end
+    end
+    moveCreeps()
+    if G.lives <= 0 then
+      endGame(false)
+    elseif G.toSpawn == 0 and G.alive == 0 then
+      waveCleared()
+    end
+  elseif f >= G.timer then
+    if f == G.timer or (f - G.timer) % 100 == 0 then
+      restart()
+    end
+  end
+  if (G.phase == "build" or G.phase == "wave") and f >= G.interestAt then
+    G.interestAt = f + INTEREST_TIME
+    interest()
+  end
+  guard()
+  local view = ({"none", "far", "bird"})[optView() + 1]
+  if view ~= G.view then
+    G.view = view
+    game.view(view)
+  end
+  if f % 5 == 0 then
+    draw()
+  end
 end

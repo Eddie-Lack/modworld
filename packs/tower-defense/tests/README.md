@@ -1,35 +1,41 @@
 # Tests
 
-`tdrun.c` runs a script with the real game: a host and two players in one process, over a network that delays and
-loses messages. It follows the game's own `tests/rom/mods.c`. It needs the ROM.
-
-Build it inside the game's checkout (`game/g64coopdx`, made by `tools/game.sh`):
-
 ```sh
-make -s -C weemitt/bruteforce -j3 BITS=64
-cp ../../packs/tower-defense/tests/tdrun.c tests/rom/tdrun.c
-gcc -m64 -std=gnu99 -O2 -g -Wall -Wextra -no-pie -o build/tests/tdrun tests/rom/tdrun.c src/client/instances.c \
-    src/client/imsg.c src/client/cheats.c src/client/scale.c src/client/podpick.c src/client/forge.c \
-    src/rollback/engine_game.c src/rollback/rollback.c weemitt/src/port/statehash.c \
-    weemitt/bruteforce/build/linux64/libglover.a -lm -lrt -lpthread
+GLOVER_ROM=/path/to/rom sh packs/tower-defense/tests/run.sh
 ```
 
-Run it:
+`run.sh` builds the runner against the game's checkout (`game/g64coopdx`, made by `tools/game.sh`) and plays three
+tests. It needs the ROM and the game's test engine: in `game/g64coopdx`, `make -C weemitt/bruteforce BITS=64`. With
+the engine for Windows (`sh weemitt/tools/build_sdl_mingw.sh x86_64`, then `make -C weemitt/bruteforce windows64`),
+MinGW-w64 and Wine, it plays each test again with the Windows program. Both programs must print the same.
+
+| Test | What it checks |
+| --- | --- |
+| `rules.lua` | Three games in a row. The build rules, a leak, a boss's leak and a defeat. A wave beaten by towers, its gold and a victory. The session's counts of both. 284 checks |
+| `buttons.lua` with `buttons.txt` | Two players press R and L: a pick, a step through the kinds, a build, a refused upgrade, a sale by holding L |
+| `join.lua` | A player who joins in a wave, and a creep that the game lost |
+
+## The runner
+
+`tdrun.c` runs a script with the real game: a host and two players in one process, over a network that delays and
+loses messages. It follows the game's own `tests/rom/mods.c`. It makes the boss arenas without their bosses, as the
+game does for a pack with `bosses=off`.
 
 ```sh
 build/tests/tdrun "$GLOVER_ROM" SCRIPT LEVEL FRAMES [EXTRA [INPUTS]]
 ```
 
-- `EXTRA` is a file of Lua lines added after the script. `-` is none.
+- `EXTRA` is a file of Lua lines added after the script, so they see the script's values. `-` is none.
 - `INPUTS` is a file of lines `PLAYER FROM TO BUTTONS X Y`. The player holds the buttons (hex) and the stick from
   frame `FROM` up to frame `TO`.
 - Every 20 frames it prints the text global `tdLine` when it changed. At the end it prints the text globals `tdOut1`
-  to `tdOut9` of both machines, each cut to 127 characters. It fails when a script stopped, when the global `tdFail`
-  is not 0, or when the machines differ.
+  to `tdOut40` of both machines. It fails when a script stopped (it prints why), when the global `tdFail` is not 0,
+  or when the machines differ.
 
 `probe-level.lua` is an `EXTRA` file. With an empty script it lists a level's enemies, the kinds `game.spawn_enemy`
-takes there, the pick-up kinds, the props and the first player's place. The runner was built and the probe was
-started over levels 10 to 38, but no result came back before the work moved. Run it first.
+takes there, the pick-up kinds, the props and the first player's place.
 
-The runner does not make the boss arenas without their bosses (`bosses=off`). The client does that. A test of an
-arena needs the window program.
+## What the tests do not show
+
+The runner has no screen. The mod was also played in the window program with scripted buttons and a bot, and its
+screen was looked at. Pictures of the game are not kept in the repository.
