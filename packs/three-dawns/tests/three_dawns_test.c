@@ -4,7 +4,8 @@
  * game's tests/rom/mods.c, which this file follows. The test adds a few lines to the end of the pack's script. They
  * copy the script's values into global variables that the test reads, and carry out the test's commands, which the
  * host sends as the hidden option 15. Player 0 works the menu with the controller. The game's test exits take the
- * ends of three levels.
+ * ends of three levels: no boss is beaten here. The test checks that a lair holds the exit of the kind that its test
+ * exit takes.
  *
  * Usage: three_dawns_test ROM SCRIPT. Build it from the game's folder (tests/build.sh). */
 #include <stdio.h>
@@ -22,7 +23,7 @@ int G64Level(void);
 int G64LuaActive(void);
 double G64LuaGlobal(const char *name);
 unsigned G64LuaStops(void);
-const char *G64HideBoardLine(int line);
+int G64FindExit(int type, float *x, float *y, float *z);
 
 #define PLAYERS 2
 #define LATENCY 2
@@ -30,7 +31,8 @@ const char *G64HideBoardLine(int line);
 #define MAX_PACKETS 8192
 #define L_BUTTON 0x0020
 #define A_BUTTON 0x8000
-#define DOWN 0x0400
+#define C_DOWN 0x0004
+#define WORLD_EXIT 3
 
 typedef struct {
     uint32_t at;
@@ -124,19 +126,24 @@ static void hold(uint32_t buttons, int frames) {
     run(frames);
 }
 
-/* Opens the menu, steps down, presses A as often as asked, and lets go. */
-static void menu(int downs, int presses) {
-    hold(L_BUTTON, 8);
-    while (downs-- > 0) {
-        hold(L_BUTTON | DOWN, 3);
-        hold(L_BUTTON, 3);
-    }
-    while (presses-- > 0) {
-        hold(L_BUTTON | A_BUTTON, 3);
-        hold(L_BUTTON, 3);
-    }
-    hold(0, 6);
+static void tap(uint32_t buttons) {
+    hold(buttons, 3);
+    hold(0, 3);
 }
+
+/* Opens the menu with L, steps down with C-down and presses A as often as asked. A row that leaves the menu open
+   needs L again: close says so. */
+static void menu(int downs, int presses, int close) {
+    tap(L_BUTTON);
+    while (downs-- > 0)
+        tap(C_DOWN);
+    while (presses-- > 0)
+        tap(A_BUTTON);
+    if (close)
+        tap(L_BUTTON);
+    hold(0, 4);
+}
+
 
 static int in_game(int p) {
     rb_engine_game *g = player[p] ? g64_iclient_game(player[p]) : NULL;
@@ -144,6 +151,12 @@ static int in_game(int p) {
         return 0;
     rb_engine_game_enter(g);
     return 1;
+}
+
+/* 1 when the level that player 0 is in holds an exit of this kind. */
+static int has_exit(int type) {
+    float x, y, z;
+    return in_game(0) && G64FindExit(type, &x, &y, &z);
 }
 
 static double value(const char *name) {
@@ -187,6 +200,7 @@ static const char extra[] =
     "    if c >= 100 and c < 110 then add(SKIP, (c - 100) * (day_length() // 2) + 20 - elapsed()) end\n"
     "    if c >= 200 and c < 216 then for b = 0, 3 do if (c - 200) >> b & 1 == 1 then give(KEEP, b) end end end\n"
     "    if c == 300 then add(PURSE, 70) end\n"
+    "    if c == 106 then add(SKIP, 3 * day_length() - day_length() // 4 + 20 - elapsed()) end\n"
     "    if c == 400 then add(SKIP, 3 * day_length() - 100 - elapsed()) end\n"
     "    if c == 500 then on_checkpoint(0) end\n"
     "    if c == 600 and markGarib then game.place(0, markX, markY, markZ) end\n"
@@ -259,14 +273,20 @@ int main(int argc, char **argv) {
              value("tTime"));
     check(both_in(0) && value("tLoop") == 1 && value("tTime") > 50 && value("tTime") < 200 && on_screen("DAY 1"), text);
 
-    hold(L_BUTTON, 10);
-    snprintf(text, sizeof text, "L opens the menu and the notes: board line 2 [%s]", in_game(0) ? G64HideBoardLine(1) : "");
-    check(on_screen("DAWN") && on_screen("GO ATLANTIS") && in_game(0) && strstr(G64HideBoardLine(1), "BLUE GARIB"), text);
-    hold(0, 6);
-    check(!on_screen("GO ATLANTIS") && in_game(0) && G64HideBoardLine(1)[0] == 0, "the menu closes when L is let go");
+    tap(L_BUTTON);
+    check(on_screen("DAWN") && on_screen("GO ATLANTIS") && !on_screen("TOWER"), "L opens the menu, and it stays open");
+    tap(L_BUTTON);
+    check(!on_screen("GO ATLANTIS"), "L closes the menu");
+    menu(4, 1, 0);
+    check(on_screen("NOTES 0/5") && on_screen("N1 ATLANTIS BLUE GARIB") && !on_screen("GO ATLANTIS"),
+          "NOTES shows the notes in the menu's place");
+    tap(0x4000);
+    check(on_screen("GO ATLANTIS") && !on_screen("BLUE GARIB"), "B leads back to the menu");
+    tap(0x4000);
+    check(!on_screen("GO ATLANTIS"), "B closes the menu");
 
     a = value("tTime");
-    menu(5, 1);
+    menu(6, 1, 0);
     run(200);
     b = value("tTime");
     snprintf(text, sizeof text, "GO ATLANTIS moves both players to Atlantis 1; the time goes on: %.0f then %.0f", a, b);
@@ -277,18 +297,19 @@ int main(int argc, char **argv) {
     snprintf(text, sizeof text, "the path's end leads to the lair: cycle %.0f, the purse %.0f", value("tCycle"),
              value("tPurse"));
     check(both_in(13) && value("tCycle") == 1 && value("tPurse") == 70, text);
+    check(has_exit(WORLD_EXIT), "the lair holds its own exit, of the kind that the test's exit takes");
 
     run(650);
     snprintf(text, sizeof text, "the lair's end gives the crystal and leads to the town: keep %.0f", value("tKeep"));
     check(both_in(0) && value("tKeep") == 1 && value("tGo") == 0, text);
 
-    menu(1, 1);
+    menu(1, 1, 1);
     a = value("tTime");
-    run(200);
+    run(300);
     b = value("tTime");
-    snprintf(text, sizeof text, "slow time: 200 frames are %.0f of the loop", b - a);
+    snprintf(text, sizeof text, "slow time: 300 frames are %.0f of the loop", b - a);
     check(value("tSlow") > 0 && b - a >= 95 && b - a <= 105 && on_screen("SLOW"), text);
-    menu(1, 1);
+    menu(1, 1, 1);
     a = value("tTime");
     run(200);
     b = value("tTime");
@@ -296,19 +317,19 @@ int main(int argc, char **argv) {
     check(value("tSlow") == 0 && b - a >= 195 && b - a <= 205, text);
 
     a = value("tHalf");
-    menu(2, 1);
+    menu(2, 1, 0);
     run(10);
     snprintf(text, sizeof text, "SKIP: from half day %.0f to %.0f, at time %.0f", a, value("tHalf"), value("tTime"));
-    check(value("tHalf") == a + 1 && (int)value("tTime") % (day / 2) < 60, text);
+    check(value("tHalf") == a + 1 && (int)value("tTime") % (day / 2) < 60 && !on_screen("GO ATLANTIS"), text);
 
-    menu(4, 1);
+    menu(5, 1, 1);
     run(40);
     snprintf(text, sizeof text, "BANK: the bank %.0f, the purse %.0f, keep %.0f with the charm LUCK", value("tBank"),
              value("tPurse"), value("tKeep"));
     check(value("tBank") == 70 && value("tPurse") == 0 && value("tKeep") == 1 + 128, text);
 
     command(300);
-    menu(0, 2);
+    menu(0, 2, 0);
     run(60);
     snprintf(text, sizeof text,
              "DAWN, chosen twice: time %.0f, loop %.0f, cycle %.0f, the purse %.0f; kept: keep %.0f, the bank %.0f",
@@ -318,7 +339,7 @@ int main(int argc, char **argv) {
           text);
 
     command(101);
-    menu(5, 1);
+    menu(6, 1, 0);
     run(150);
     snprintf(text, sizeof text, "Atlantis 1 on night 1: garib %.0f is blue (%.0f), the stalker is out (%.0f)",
              value("tMark"), value("tTint"), value("tStalker"));
@@ -330,7 +351,7 @@ int main(int argc, char **argv) {
     check(both_in(0), "the path's end with the crystal held leads to the town");
 
     command(102);
-    menu(6, 1);
+    menu(7, 1, 0);
     run(150);
     snprintf(text, sizeof text, "Carnival 1 on day 2: the prowler is enemy %.0f; no stalker by day (%.0f)", value("tProwler"),
              value("tStalker"));
@@ -338,49 +359,54 @@ int main(int argc, char **argv) {
     command(700);
     snprintf(text, sizeof text, "the prowler beaten gives the charm LEAP: keep %.0f", value("tKeep"));
     check(value("tKeep") == 129 + 16 + 32, text);
-    menu(4, 1);
+    menu(5, 1, 0);
     run(150);
     check(both_in(0), "TOWN leads back from Carnival 1");
 
     command(103);
-    menu(8, 1);
+    menu(9, 1, 0);
     run(150);
     command(600);
     snprintf(text, sizeof text, "Prehistoric 1 on night 2: the blue garib gives the lantern: cycle %.0f", value("tCycle"));
     check(both_in(25) && ((int)value("tCycle") & 16), text);
-    menu(4, 1);
+    menu(5, 1, 0);
     run(150);
-    menu(5, 1);
+    menu(6, 1, 1);
     run(20);
     snprintf(text, sizeof text, "LANTERN in the town gives the charm CALM: keep %.0f", value("tKeep"));
     check(both_in(0) && value("tKeep") == 129 + 16 + 32 + 256, text);
 
     command(104);
-    menu(7, 1);
+    menu(8, 1, 0);
     run(200);
     check(both_in(20) && value("tHalf") == 4, "GO PIRATES on day 3 leads to Pirates 1");
     command(500);
     snprintf(text, sizeof text, "a gate reached there on day 3 gives the charm MIGHT: keep %.0f", value("tKeep"));
     check(value("tKeep") == 433 + 64, text);
-    menu(4, 1);
+    menu(5, 1, 0);
     run(200);
     check(both_in(0), "TOWN leads back to the town");
 
     command(215);
     command(105);
     check(on_screen("NIGHT 3"), "the last night shows on the screen");
+    tap(L_BUTTON);
+    check(on_screen("GO ATLANTIS") && !on_screen("TOWER"), "no TOWER before the last hours");
+    tap(L_BUTTON);
+    command(106);
     a = value("tFalls");
-    menu(8, 1);
+    menu(9, 1, 0);
     run(200);
     b = value("tTime");
     run(100);
     snprintf(text, sizeof text, "TOWER with four crystals leads to the tower; the time stands at %.0f", b);
     check(both_in(33) && value("tEnd") == 1 && value("tTime") == b && value("tKeep") == 433 + 64 + 14, text);
+    check(has_exit(WORLD_EXIT), "the tower holds its own exit, of the kind that the test's exit takes");
     run(450);
     snprintf(text, sizeof text, "the tower's end: end %.0f, falls %.0f, back in the town", value("tEnd"), value("tFalls"));
     check(both_in(0) && value("tEnd") == 2 && value("tFalls") == a && on_screen("NEW DAY"), text);
 
-    menu(0, 2);
+    menu(0, 2, 0);
     run(60);
     check(value("tEnd") == 0 && value("tLoop") == 3, "DAWN after the win starts a new loop");
     command(400);

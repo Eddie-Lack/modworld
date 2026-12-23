@@ -27,7 +27,8 @@ local SWIFT, LEAP, MIGHT, LUCK, CALM = 1, 2, 3, 4, 5
 -- The session's values.
 local START = 0   -- the session's clock at the loop's first dawn, plus 1; 0 before the first loop
 local BACK = 1    -- frames that slow time has given back in this loop
-local SLOW = 2    -- the session's clock when slow time began, plus 1; 0 while time runs as usual
+local SLOW = 2    -- the session's clock when slow time began, plus 1; 0 while time runs as usual. Slow time runs at
+                  -- a third of the speed: it gives back two of every three frames
 local SKIP = 3    -- frames skipped in this loop
 local LOOP = 4    -- the loops begun
 local KEEP = 5    -- what a return keeps: bits 0 to 3 the crystals, bits 4 to 8 the charms
@@ -55,7 +56,9 @@ local NOTES = {
 }
 
 local BLUE = 0x4060FF
-local L_BUTTON, A_BUTTON, UP, DOWN = 0x0020, 0x8000, 0x0800, 0x0400
+-- The menu's buttons. The window program turns the D-pad into the stick before a script sees it, so the menu moves
+-- with C-up and C-down.
+local L_BUTTON, A_BUTTON, B_BUTTON, UP, DOWN = 0x0020, 0x8000, 0x4000, 0x0008, 0x0004
 
 -- ---- The session's values, with the requests that the host hasn't added yet
 --
@@ -151,7 +154,7 @@ local function elapsed()
   local e = now - start + val(SKIP) - val(BACK)
   local slow = val(SLOW)
   if slow > 0 then
-    e = e - (now - slow) // 2
+    e = e - (now - slow) * 2 // 3
   end
   return math.max(e, 0)
 end
@@ -167,9 +170,15 @@ local function clock_text(e)
   return string.format("%02d:%02d", hour, minutes % 60 // 10 * 10)
 end
 
+-- The last hours: the last quarter of the last day. The tower opens, the ground shakes and the screen counts down.
+local function last_hours(e)
+  local len = day_length()
+  return e >= 3 * len - len // 4
+end
+
 local function hours_left(e)
   local len = day_length()
-  return math.max((3 * len - e) * 24 // len, 0)
+  return math.max(((3 * len - e) * 24 + len - 1) // len, 0)
 end
 
 local function crystal_count()
@@ -415,14 +424,16 @@ end
 -- ---- The menu on L
 
 local owner = nil       -- the player whose menu is open
+local page = "menu"     -- what the open menu shows: its rows, or the notes
 local cursor = 1
 local sure = false      -- DAWN was chosen once
 local held = {}         -- by player: the buttons of the frame before
+local close_menu
 
 local function slow_toggle()
   local now, slow = game.clock() + 1, val(SLOW)
   if slow > 0 then
-    add(BACK, (now - slow) // 2)
+    add(BACK, (now - slow) * 2 // 3)
     set(SLOW, 0)
   else
     set(SLOW, now)
@@ -432,6 +443,7 @@ end
 local function skip()
   local e, part = elapsed(), day_length() // 2
   add(SKIP, (e // part + 1) * part - e)
+  close_menu()
 end
 
 local function next_charm()
@@ -453,8 +465,8 @@ local function rows()
   local running = val(END) == 0
   list[#list + 1] = { sure and "DAWN?" or "DAWN", function()
     if sure then
-      sure = false
       dawn(false)
+      close_menu()
     else
       sure = true
     end
@@ -467,6 +479,9 @@ local function rows()
   end
   local worn = val(WORN)
   list[#list + 1] = { "CHARM: " .. (worn > 0 and CHARMS[worn] or "NONE"), next_charm }
+  list[#list + 1] = { "NOTES", function()
+    page = "notes"
+  end }
   if inTown then
     list[#list + 1] = { "BANK " .. val(BANK) .. " + " .. val(PURSE), function()
       add(BANK, val(PURSE))
@@ -482,11 +497,11 @@ local function rows()
       if has(CYCLE, r - 1) and not has(KEEP, r - 1) then
         to = region.lair
       end
-      list[#list + 1] = { "GO " .. region.name .. (has(KEEP, r - 1) and " *" or ""), function()
+      list[#list + 1] = { "GO " .. region.name .. (has(KEEP, r - 1) and "*" or ""), function()
         travel(to)
       end }
     end
-    if running and half == NIGHT3 and crystal_count() >= crystals_needed() then
+    if running and last_hours(e) and crystal_count() >= crystals_needed() then
       list[#list + 1] = { "TOWER", function()
         set(STOP, elapsed())
         set(END, 1)
@@ -501,66 +516,73 @@ local function rows()
   return list
 end
 
-local function close_menu()
+function close_menu()
   if owner then
     game.freeze(owner, false)
     owner = nil
     sure = false
-    for line = 1, 8 do
-      game.board(line, "")
-    end
+    page = "menu"
   end
 end
 
--- The notes on the board, while a menu is open.
-local function draw_board()
-  game.board(1, string.format("CRYSTALS %d/%d  DAWNS %d  FALLS %d", crystal_count(), crystals_needed(), val(LOOP),
-    val(FALLS)))
+-- The notes' lines: the half day, the place, the task, and a plus sign once its charm is held.
+local function note_lines()
+  local lines, done = {}, 0
   for k, note in ipairs(NOTES) do
-    local mark = has_charm(note.charm) and "+" or "-"
-    if note.kind == "lantern" and not has_charm(note.charm) and has(CYCLE, LANTERN_BIT) then
-      mark = "TOWN"
+    local mark = ""
+    if has_charm(note.charm) then
+      mark, done = " +", done + 1
+    elseif note.kind == "lantern" and has(CYCLE, LANTERN_BIT) then
+      mark = " TOWN"
     end
-    game.board(k + 1, string.format("%-2s %-11s %-10s %-5s %s", note.when, note.place, note.what,
-      CHARMS[note.charm], mark))
+    lines[k + 1] = (note.when ~= "" and note.when .. " " or "") .. note.place .. " " .. note.what .. mark
   end
+  lines[1] = "NOTES " .. done .. "/" .. #NOTES
+  return lines
 end
 
+-- L opens the menu and closes it. C-up and C-down move, A chooses, B goes back. One player's menu is open at a time.
 local function menu_frame(moving)
-  local list = players()
-  if owner and (not game.has_player(owner) or game.buttons(owner) & L_BUTTON == 0 or moving) then
+  if owner and (not game.has_player(owner) or moving) then
     close_menu()
   end
-  for _, p in ipairs(list) do
+  for _, p in ipairs(players()) do
     local b = game.buttons(p) or 0
-    local was = held[p] or 0
-    if not owner and not moving and b & L_BUTTON ~= 0 then
-      owner, cursor, sure = p, 1, false
+    local pressed = b & ~(held[p] or 0)
+    held[p] = b
+    if not owner and not moving and pressed & L_BUTTON ~= 0 then
+      owner, cursor, sure, page = p, 1, false, "menu"
       game.freeze(p, true)
+    elseif owner == p and pressed & L_BUTTON ~= 0 then
+      close_menu()
+    elseif owner == p and page == "notes" then
+      if pressed & (A_BUTTON | B_BUTTON) ~= 0 then
+        page = "menu"
+      end
     elseif owner == p then
-      local list2 = rows()
-      local pressed = b & ~was
+      local list = rows()
       if pressed & UP ~= 0 then
         cursor, sure = cursor - 1, false
       elseif pressed & DOWN ~= 0 then
         cursor, sure = cursor + 1, false
       end
       if cursor < 1 then
-        cursor = #list2
-      elseif cursor > #list2 then
+        cursor = #list
+      elseif cursor > #list then
         cursor = 1
       end
-      if pressed & A_BUTTON ~= 0 then
-        list2[cursor][2]()
+      if pressed & B_BUTTON ~= 0 then
+        close_menu()
+      elseif pressed & A_BUTTON ~= 0 then
+        list[cursor][2]()
       end
     end
-    held[p] = b
   end
 end
 
 -- ---- Night, the stalker and the last night's tremors
 
-local fogOn, stalker, shaking = false, false, false
+local fogOn, stalker, shaking = 0, false, false
 local boosted = {}
 
 local function is_path(l)
@@ -574,12 +596,21 @@ end
 local onPath = is_path(level)
 
 local function world_frame(e, half)
-  local night = half % 2 == 1 and val(END) == 0
-  local wantFog = night and (onPath or inTown)
+  local running = val(END) == 0
+  local night = half % 2 == 1 and running
+  -- Night is a dark fog in the town and on the paths. The last hours are a red fog everywhere.
+  local wantFog = 0
+  if running and last_hours(e) then
+    wantFog = 2
+  elseif night and (onPath or inTown) then
+    wantFog = 1
+  end
   if wantFog ~= fogOn then
     fogOn = wantFog
-    if fogOn then
-      game.set_fog(900, 1000, 0x101030)
+    if fogOn == 2 then
+      game.set_fog(900, 1000, 0x401008)
+    elseif fogOn == 1 then
+      game.set_fog(930, 1000, 0x141840)
     else
       game.set_fog()
     end
@@ -603,7 +634,8 @@ local function world_frame(e, half)
       game.hurt(p)
     end
   end
-  local wantShake = half == NIGHT3 and val(END) == 0 and game.frame() % 400 < 40
+  -- In the last hours the ground shakes for 2 seconds in every 15.
+  local wantShake = running and last_hours(e) and game.frame() % 300 < 40
   if wantShake ~= shaking then
     shaking = wantShake
     game.view(shaking and "shake" or "none")
@@ -629,6 +661,8 @@ end
 
 local HALF_NAMES = { "DAY 1", "NIGHT 1", "DAY 2", "NIGHT 2", "DAY 3", "NIGHT 3" }
 
+-- The game draws at most about 180 characters of text in a frame, its own included, and drops the rest. The clock's
+-- second line makes room while a menu is open.
 local function draw(e, half)
   game.hud_clear()
   local total = 3 * day_length()
@@ -636,37 +670,48 @@ local function draw(e, half)
   if val(END) == 2 then
     game.hud_text(-1, 160, 208, "NEW DAY", 0xFFE080)
   else
-    local text = HALF_NAMES[half + 1] .. "  " .. clock_text(e)
+    local text = HALF_NAMES[half + 1] .. "  " .. clock_text(math.min(e, total))
     if val(END) == 1 then
       text = text .. "  STOPPED"
     elseif val(SLOW) > 0 then
       text = text .. "  SLOW"
     end
     game.hud_text(-1, 160, 208, text, half % 2 == 1 and 0xA0B0FF or 0xFFE080)
-    local w = math.min(e, total) * 100 // total
-    game.hud_box(-1, 160, 217, 100, 3, 0x404040, 255)
+    -- The bar of the three days, with a mark at each dawn and dusk.
+    local w = math.min(e, total) * 120 // total
+    game.hud_box(-1, 160, 217, 120, 3, 0x404040, 255)
     if w > 0 then
-      game.hud_box(-1, 110 + w // 2, 217, w, 3, half == NIGHT3 and 0xFF4040 or 0xFFD040, 255)
+      game.hud_box(-1, 100 + w // 2, 217, w, 3, last_hours(e) and 0xFF4040 or 0xFFD040, 255)
+    end
+    for k = 1, 5 do
+      game.hud_box(-1, 100 + k * 20, 217, 1, 5, k % 2 == 0 and 0xFFFFFF or 0x8090E0, 255)
     end
   end
-  game.hud_text(-1, 160, 225, string.format("GARIBS %d  CRYSTALS %d/%d", val(PURSE), crystal_count(),
-    crystals_needed()), 0xFFFFFF)
-  if half == NIGHT3 and val(END) == 0 then
-    -- The last night's count: the minutes and seconds of play that are left.
+  if not owner then
+    game.hud_text(-1, 160, 225, string.format("GARIBS %d  CRYSTALS %d/%d", val(PURSE), crystal_count(),
+      crystals_needed()), 0xFFFFFF)
+  end
+  if last_hours(e) and val(END) == 0 then
+    -- The last hours' count: the minutes and seconds of play that are left.
     local left = math.max(total - e, 0)
     if val(SLOW) > 0 then
-      left = left * 2
+      left = left * 3
     end
-    game.hud_text(-1, 160, 40, string.format("%02d:%02d", left // 1200, left // 20 % 60), 0xFF4040, 2)
+    game.hud_text(-1, 160, 24, string.format("%02d:%02d", left // 1200, left // 20 % 60), 0xFF4040, 2)
   end
-  if owner then
+  if owner and page == "notes" then
+    local lines = note_lines()
+    game.hud_box(owner, 160, 110, 170, #lines * 12 + 12, 0x101828, 220)
+    for k, line in ipairs(lines) do
+      game.hud_text(owner, 160, 110 - #lines * 6 + k * 12 - 6, line, k == 1 and 0xFFD040 or 0xFFFFFF)
+    end
+  elseif owner then
     local list = rows()
-    local top = 118 - #list * 6
-    game.hud_box(owner, 160, 118, 150, #list * 12 + 10, 0x101828, 220)
+    local top = 110 - #list * 6
+    game.hud_box(owner, 160, 110, 130, #list * 12 + 12, 0x101828, 220)
     for k, row in ipairs(list) do
       game.hud_text(owner, 160, top + k * 12 - 6, row[1], k == cursor and 0xFFD040 or 0xFFFFFF)
     end
-    draw_board()
   end
 end
 
