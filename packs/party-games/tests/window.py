@@ -51,6 +51,12 @@ def main():
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     work = tempfile.mkdtemp(prefix="party-window-")
     prefix = os.path.join(args.shots, "party-%s-")
+    last = [(prefix % who) + "%05u.png" % frames[-1] for who in ("host", "join")]
+    for who in ("host", "join"):
+        for f in frames:
+            old = (prefix % who) + "%05u.png" % f
+            if os.path.exists(old):
+                os.remove(old)
     ok = True
     host = joiner = None
     try:
@@ -68,7 +74,6 @@ def main():
                                                        "G64_LAUNCHER_PACK": "yes", "SDL_VIDEO_WINDOW_POS": "640,0",
                                                        "G64_TEST_SHOTS": (prefix % "join") + ":" + args.frames},
                          ["--name", "BUDDY"])
-        last = [(prefix % who) + "%05u.png" % frames[-1] for who in ("host", "join")]
         deadline = time.time() + 900
         while time.time() < deadline and not all(os.path.exists(f) for f in last):
             time.sleep(1)
