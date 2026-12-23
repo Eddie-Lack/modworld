@@ -12,6 +12,6 @@ pack=$(cd "$pack" && pwd)
 export WEEMITT_QUIT_FRAMES=$((frames * 3 + 300)) SDL_AUDIODRIVER=dummy
 [ -n "$shots" ] && export G64_TEST_SHOTS="$out/shot:$shots"
 [ -n "$input" ] && export G64_TEST_INPUT="$input"
-cd "$root/game/g64coopdx/weemitt/build/studio64" || exit 1
+cd "${GAME_DIR:-$root/game/g64coopdx}/weemitt/build/studio64" || exit 1
 xvfb-run -a -s "-screen 0 1280x960x24" ./weemitt-studio --rom "$GLOVER_ROM" --host $((27000 + $$ % 500)) \
     --start-alone --pack "$pack" --start-level "$level" --skip-intro --log "$out/game.log" > "$out/stdout.txt" 2>&1
