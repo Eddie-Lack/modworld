@@ -4,7 +4,7 @@ A ride on a set path through a level, with a camera and a roll of film. The play
 creatures. A report scores the best picture of each kind, and an album keeps the best scores for the session. The
 album opens more courses and three items.
 
-**This is work in progress.** "State" below says what works and what is left.
+The mode plays from the menu to the album. "State" below says what is tested and what is weak.
 
 ## How it plays
 
