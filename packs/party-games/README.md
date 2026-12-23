@@ -22,7 +22,7 @@ A round has five parts:
 5. **The result.** `WINNER` and the winners, `DRAW` when no one wins, or `MISS` for one player who missed the goal
 
 The HUD calls the players `P1`, `P2` and so on. The board at the left shows the four players with the most points,
-each with that number, the name and the points. The result shows every player their own number and points.
+each with that number, the name and the points.
 
 A player who goes out stands gray and sees the round through the eyes of a player who is still in. A player who
 joins during a round does the same, and plays from the next round. A player who leaves is out. When that leaves

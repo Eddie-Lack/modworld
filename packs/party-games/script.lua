@@ -684,7 +684,6 @@ games[6] = {
           S.safe[p] = true
           S.done[#S.done + 1] = p
           game.freeze(p, true)
-          tell(p, "GOAL", 40)
         else
           running = running + 1
         end
@@ -1470,10 +1469,6 @@ function on_frame()
   elseif phase == "result" then
     hud.info = #winners > 0 and "WINNER " .. names(winners) or (solo and "MISS" or "DRAW")
     hud.cue = nil
-    -- Every player's own number and points.
-    for _, p in ipairs(players()) do
-      hud.mine[p] = {"P" .. (p + 1) .. "  " .. (points[p] or 0), 0x303030}
-    end
     if f == phaseAt + 30 then
       for _, w in ipairs(winners) do
         tell(w, "+" .. prize(), 60)
@@ -1493,10 +1488,6 @@ function on_frame()
       end
     end
     hud.title, hud.cue = "PARTY GAMES", nil
-    hud.mine = {}
-    for _, p in ipairs(players()) do
-      hud.mine[p] = {"P" .. (p + 1) .. "  " .. (points[p] or 0), 0x303030}
-    end
     hud.info = (best > 0 and #list > 0) and "WINNER " .. names(list) or "DRAW"
     if f >= phaseAt + party.final then
       new_match()
