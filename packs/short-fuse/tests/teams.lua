@@ -2,6 +2,7 @@
 -- The round ends when one team is left, and the win is the team's.
 -- option 3 1
 -- input 0 122 123 4000
+-- input 1 196 197 0010
 -- input 1 206 207 4000
 -- input 0 222 223 4000
 drive(function(f)
@@ -23,7 +24,12 @@ end, function(f)
     check(P[1].watch == 0, "player 1 watches the bomber")
     game.watch(1, 0)
   end
-  if f == 204 then check(P[1].haunt == 0, "player 1 has not shoved anyone") end
+  if f == 194 then watched = P[1].watch end
+  if f == 204 then
+    check(P[1].watch ~= watched and P[P[1].watch].alive, "R changed the player that player 1 watches")
+    check(P[1].haunt == 0, "player 1 has not shoved anyone")
+    P[1].watch = 0
+  end
   if f == 212 then check(P[1].haunt > 0, "player 1, who is out, shoved the player it watches") end
   if f == 290 then
     check(P[3].alive == false and phase == "over" and roundWinner == 0, "team 0 won the round")

@@ -13,7 +13,7 @@ local ARENAS = {
 }
 
 -- The buttons, as game.buttons gives them.
-local B, L, R, DLEFT, DRIGHT = 0x4000, 0x0020, 0x0010, 0x0200, 0x0100
+local B, L, R = 0x4000, 0x0020, 0x0010
 
 -- The enemy kinds that every arena can show, by what they look like there: a small black ball with a fuse (the
 -- bomb), a black block with red dots (a big bomb) and a yellow dart (a blast's shard).
@@ -168,6 +168,9 @@ local function lobbyFrame()
     if game.has_player(p) then n = n + 1 end
   end
   if game.frame() % 5 ~= 0 then return end
+  for p = 0, 15 do
+    if game.has_player(p) then game.legend_show(p, n <= 8) end
+  end
   local champ = champion()
   game.board(1, "SHORT FUSE")
   if champ then
@@ -577,15 +580,16 @@ local function playerFrame(p, pl)
   end
 end
 
--- ---- A player who is out: they watch a player who is in, and B shoves that player.
+-- ---- A player who is out: they watch a player who is in, L and R change the player, and B shoves that player.
+-- The D-pad can't be used: the window program turns it into the stick, which a script can't read.
 local function ghostFrame(p, pl)
   local now = game.buttons(p)
   local pressed = now & ~pl.btn
   pl.btn = now
   if pl.haunt > 0 then pl.haunt = pl.haunt - 1 end
   local target = pl.watch
-  if target == nil or P[target] == nil or not P[target].alive or pressed & (DLEFT | DRIGHT) ~= 0 then
-    local step = pressed & DLEFT ~= 0 and -1 or 1
+  if target == nil or P[target] == nil or not P[target].alive or pressed & (L | R) ~= 0 then
+    local step = pressed & L ~= 0 and -1 or 1
     local q = target or p
     target = nil
     for _ = 1, 16 do
@@ -805,7 +809,13 @@ local function draw()
   end
   if phase ~= "over" then roundNumber = game.session(0) + 1 end
   game.board(1, "ROUND " .. roundNumber .. "  " .. clock)
-  standings(2)
+  local n = 0
+  for _ in pairs(P) do n = n + 1 end
+  if n <= 6 then
+    standings(2)
+  else
+    for k = 2, 8 do game.board(k, "") end
+  end
   game.hud_clear()
   game.hud_box(-1, 160, 222, 150, 22, 0x101828, 170)
   for p, pl in pairs(P) do
@@ -884,6 +894,8 @@ local function arenaFrame()
   if phase == "intro" and f >= GO then
     phase = "play"
     for p, pl in pairs(P) do
+      -- The game draws about 180 characters of text in a frame. The legend goes when the round starts.
+      game.legend_show(p, false)
       game.freeze(p, false)
       local x, _, z = game.pos(p)
       pl.lx, pl.lz = x, z
@@ -1036,8 +1048,8 @@ function on_join(p)
     return
   end
   if not inArena then return end
-  game.legend_show(p, true)
   if phase == "intro" then
+    game.legend_show(p, true)
     newPlayer(p, true)
     game.freeze(p, true)
   else

@@ -94,6 +94,11 @@ Each line is something this mod needed and v0.19.0 did not give, with what the m
 18. **`game.place` in the first 80 frames of a level is undone, and nothing tells a script when the opening is
     over.** A glove that holds its ball is pulled aside on its first move. The mod repeats the move.
 
+19. **The D-pad never reaches a script in the window program, and the game draws about 180 characters of text in a
+    frame.** The mod three-dawns found both (its docs/design.md, gaps 13 and 14). A player who is out changes the
+    watched player with L and R. The legend shows in the lobby and before a round only, and the arena's board
+    lists the wins for up to six players.
+
 ## What could come next
 
 - Blocks that a blast breaks, in a level of the mod's own.

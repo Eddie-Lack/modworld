@@ -45,8 +45,8 @@ A glove that is put out drops up to three of its items.
 
 ## More rules
 
-- **Out:** a player who is out watches a player who is in. D-left and D-right change the player. B shoves that
-  player, once every 6 seconds.
+- **Out:** a player who is out watches a player who is in. L and R change the player. B shoves that player, once
+  every 6 seconds.
 - **Sudden death:** when the round's time is up, bombs fall from above, faster and faster.
 - **Teams:** with `TEAMS`, players with even numbers are RED and the others BLUE. A blast does not hurt the bomber's
   team. A line joins teammates.
