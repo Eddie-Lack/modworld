@@ -1,0 +1,171 @@
+/* A runner for trying a pack's script with the real game: a host and N players in one process, as tests/rom/rules.c.
+ * Usage: brawlrun ROM SCRIPT EXTRA PLAYERS LEVEL FRAMES INPUTS [opt=value ...]
+ * INPUTS has lines "player from to x y buttonsHex". The program's log goes to stdout. */
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "src/client/instances.h"
+#include "src/client/bossfree.h"
+
+int G64Level(void);
+int G64LuaActive(void);
+double G64LuaGlobal(const char *name);
+const char *G64LuaShown(int player);
+
+#define MAX_PLAYERS 8
+#define LATENCY 2
+#define LOSS 30
+#define MAX_PACKETS 16384
+#define DEADLINE 4
+#define WINDOW 32
+
+typedef struct {
+    uint32_t at;
+    int to, from;
+    size_t len;
+    uint8_t data[1400];
+} packet;
+
+static packet packets[MAX_PACKETS];
+static int count, players;
+static uint32_t now, rng = 24680;
+static g64_ihost *host;
+static g64_iclient *player[MAX_PLAYERS];
+static int ids[MAX_PLAYERS];
+
+typedef struct { int p; uint32_t from, to; int x, y; unsigned buttons; } span;
+static span spans[4096];
+static int nspans;
+
+static uint32_t rnd(void) { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return rng; }
+
+static void queue(int from, int to, const uint8_t *data, size_t len) {
+    packet *p;
+    if ((players > 1 && (int)(rnd() % 1000) < LOSS) || count >= MAX_PACKETS || len > sizeof p->data)
+        return;
+    p = &packets[count++];
+    p->at = now + LATENCY; p->to = to; p->from = from; p->len = len;
+    memcpy(p->data, data, len);
+}
+static void host_send(void *user, int to, const uint8_t *data, size_t len) { (void)user; queue(-1, to, data, len); }
+static void player_send(void *user, int to, const uint8_t *data, size_t len) { (void)to; queue(*(int *)user, -1, data, len); }
+
+static void deliver(void) {
+    int i, kept = 0;
+    for (i = 0; i < count; i++) {
+        packet *p = &packets[i];
+        if (p->at > now) { packets[kept++] = *p; continue; }
+        if (p->to < 0) g64_ihost_receive(host, p->from, p->data, p->len);
+        else if (p->to < players && player[p->to]) g64_iclient_receive(player[p->to], p->data, p->len);
+    }
+    count = kept;
+}
+
+static rb_input controller(int p, uint32_t f) {
+    rb_input in;
+    int i;
+    memset(&in, 0, sizeof in);
+    in.present = 1;
+    for (i = 0; i < nspans; i++)
+        if (spans[i].p == p && f >= spans[i].from && f < spans[i].to) {
+            in.x = (int8_t)spans[i].x; in.y = (int8_t)spans[i].y; in.buttons |= (uint16_t)spans[i].buttons;
+        }
+    return in;
+}
+
+static uint8_t *slurp(const char *file, long *size) {
+    FILE *f = fopen(file, "rb");
+    uint8_t *b;
+    if (!f) { *size = 0; return NULL; }
+    fseek(f, 0, SEEK_END); *size = ftell(f); fseek(f, 0, SEEK_SET);
+    b = malloc((size_t)*size + 1);
+    if (fread(b, 1, (size_t)*size, f) != (size_t)*size) { fclose(f); return NULL; }
+    fclose(f);
+    return b;
+}
+
+int main(int argc, char **argv) {
+    EngineOptions opt;
+    Engine *e;
+    char err[256];
+    void *boot;
+    uint32_t none[16][2];
+    unsigned long romSize = 0;
+    const uint8_t *rom;
+    uint8_t *script, *extra, *all;
+    long ssize, xsize;
+    int n, level, frames, p, a;
+    unsigned desyncs = 0;
+    FILE *in;
+    if (argc < 8) { printf("usage\n"); return 2; }
+    n = atoi(argv[4]); level = atoi(argv[5]); frames = atoi(argv[6]);
+    in = fopen(argv[7], "r");
+    if (in) {
+        span s;
+        while (nspans < 4096 && fscanf(in, "%d %u %u %d %d %x", &s.p, &s.from, &s.to, &s.x, &s.y, &s.buttons) == 6)
+            spans[nspans++] = s;
+        fclose(in);
+    }
+    engine_default_options(&opt);
+    e = engine_create(argv[1], &opt, err, sizeof err);
+    if (!e) { printf("FAIL engine: %s\n", err); return 1; }
+    boot = malloc(engine_state_size(e));
+    engine_save(e, boot);
+    rom = engine_rom(e, &romSize);
+    script = slurp(argv[2], &ssize);
+    extra = slurp(argv[3], &xsize);
+    if (!script) { printf("FAIL no script\n"); return 1; }
+    {
+        g64_boss_free arenas;
+        size_t end = romSize + (size_t)ssize + (size_t)xsize, at = (end + 7) & ~(size_t)7;
+        memset(&arenas, 0, sizeof arenas);
+        if (g64_boss_free_make(rom, romSize, -1, &arenas) != NULL) { printf("FAIL arenas\n"); return 1; }
+        all = calloc(1, at + arenas.dataSize);
+        memcpy(all, rom, romSize);
+        memcpy(all + romSize, script, (size_t)ssize);
+        if (extra) memcpy(all + romSize + ssize, extra, (size_t)xsize);
+        g64_instances_boss_free(-1, 0, 0);
+        for (p = 0; p < arenas.count; p++)
+            g64_instances_boss_free(arenas.level[p], (unsigned)(at + arenas.at[p]), (unsigned)arenas.size[p]);
+        memcpy(all + at, arenas.data, arenas.dataSize);
+        end = at + arenas.dataSize;
+        g64_boss_free_release(&arenas);
+        engine_set_rom(e, all, end);
+    }
+    g64_instances_pack_script((unsigned)romSize, (unsigned)(ssize + xsize));
+    g64_instances_canvas(0, 12345);
+    memset(none, 0, sizeof none);
+    players = n;
+    host = g64_ihost_new_with(e, boot, n, (1u << n) - 1, none, level, DEADLINE, host_send, NULL);
+    for (p = 0; p < n; p++) {
+        ids[p] = p;
+        player[p] = g64_iclient_new_with(e, boot, n, (1u << n) - 1, none, p, level, WINDOW, DEADLINE, player_send, &ids[p]);
+    }
+    for (a = 8; a < argc; a++) {
+        int k, v;
+        if (sscanf(argv[a], "%d=%d", &k, &v) == 2)
+            g64_ihost_set_option(host, k, v);
+    }
+    while (frames-- > 0) {
+        deliver();
+        g64_ihost_tick(host);
+        for (p = 0; p < n; p++)
+            g64_iclient_step(player[p], controller(p, g64_iclient_frame(player[p])));
+        now++;
+    }
+    for (p = 0; p < n; p++)
+        desyncs += g64_iclient_desyncs(player[p]);
+    rb_engine_game_enter(g64_iclient_game(player[0]));
+    printf("END level %d active %d shown0 '%s' desyncs %u matches %u mismatches %u\n", G64Level(), G64LuaActive(),
+           G64LuaShown(0), desyncs, g64_ihost_hash_matches(host), g64_ihost_hash_mismatches(host));
+    for (a = 0; a < 40; a++) {
+        char name[16];
+        double v;
+        snprintf(name, sizeof name, "R%d", a);
+        v = G64LuaGlobal(name);
+        if (v != 0) printf("%s = %g\n", name, v);
+    }
+    return 0;
+}
