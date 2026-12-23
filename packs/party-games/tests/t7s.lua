@@ -1,1 +1,0 @@
-TEST_GAME = 7
