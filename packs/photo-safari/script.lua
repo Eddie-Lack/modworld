@@ -4,7 +4,8 @@
 --
 -- The script can't read where a player looks. It learns it from the glove: in first person a held stick walks the
 -- glove where the view looks. The script puts the glove back on the path in each frame, so the step the glove took
--- since then is the view's direction. A player holds the stick up to raise the camera.
+-- since then is the view's direction. A player holds the stick up to raise the camera. On the ride each player is a
+-- prop: a prop's glove answers the stick in the air and can't die.
 
 -- The courses: a level each, and the kinds the album needs before the course opens.
 local COURSES = {
@@ -45,7 +46,7 @@ local ITEM_SCORE = {3000, 8000, 15000}
 local ITEM_NAME = {"BAIT", "POPPER", "WHISTLE"}
 
 -- Buttons, as game.buttons gives them.
-local A, B, L, R = 0x8000, 0x4000, 0x0020, 0x0010
+local A, B, Z, L, R = 0x8000, 0x4000, 0x2000, 0x0020, 0x0010
 local D_UP, D_DOWN = 0x0800, 0x0400
 
 -- Numbers of the ride and the camera.
@@ -53,6 +54,8 @@ local OPENING = 60       -- frames before the menu shows, while the level's open
 local COUNTDOWN = 60     -- frames from a course's choice to the ride's start
 local GAP = 45           -- units between two players' seats on the path
 local RAIL_UP = 45       -- the path's height over the garibs it follows
+local RAIL_LEG = 4000    -- the longest step from one group of garibs to the next
+local RAIL_LONG = 7000   -- the path takes no more garibs once it is this long
 local FALL = 8           -- a prop's glove in the air sinks this far in a frame
 local EYE = 10           -- the view's eye over the glove
 local PITCH = -0.12      -- the view looks this far down, as a slope
@@ -107,7 +110,9 @@ local whistled = false
 local darkUntil = nil
 local darkDone = false
 local report = {}
+local rideScore = 0
 local unlocked = {}
+local recenter = false
 local hudSig = ""
 local album = {}      -- by kind's place: the best score, with what this level asked for and the host hasn't added
 local adds = {}
@@ -125,6 +130,18 @@ local function best(i)
     return album[i]
   end
   return s
+end
+
+-- A course's record: the best ride's score, in steps of 50. Three courses to a value, in values 13 and 14.
+local records = {}
+
+local function record(i)
+  local v = game.session(13 + (i - 1) // 3) or 0
+  local r = ((v >> (10 * ((i - 1) % 3))) & 1023) * 50
+  if records[i] and records[i] > r then
+    return records[i]
+  end
+  return r
 end
 
 local function albumTotals()
@@ -183,8 +200,9 @@ local function buildRail(sx, sy, sz)
   end
   local pts = {{sx, sy + RAIL_UP, sz}}
   local cx, cy, cz = sx, sy, sz
-  while true do
-    local near, nearD = nil, 1600 * 1600
+  local long = 0
+  while long < RAIL_LONG do
+    local near, nearD = nil, RAIL_LEG * RAIL_LEG
     for i, g in ipairs(groups) do
       if not g.used then
         local dx, dy, dz = g.x / g.n - cx, g.y / g.n - cy, g.z / g.n - cz
@@ -199,6 +217,7 @@ local function buildRail(sx, sy, sz)
     end
     local g = groups[near]
     g.used = true
+    long = long + ((g.x / g.n - cx) ^ 2 + (g.y / g.n - cy) ^ 2 + (g.z / g.n - cz) ^ 2) ^ 0.5
     cx, cy, cz = g.x / g.n, g.y / g.n, g.z / g.n
     if nearD > 60 * 60 then
       pts[#pts + 1] = {cx, cy + RAIL_UP, cz}
@@ -208,7 +227,7 @@ local function buildRail(sx, sy, sz)
   if ex then
     local dx, dy, dz = ex - cx, ey - cy, ez - cz
     local d = dx * dx + dy * dy + dz * dz
-    if d < 1600 * 1600 and d > 60 * 60 then
+    if long < RAIL_LONG and d < RAIL_LEG * RAIL_LEG and d > 60 * 60 then
       pts[#pts + 1] = {ex, ey + RAIL_UP, ez}
     end
   end
@@ -361,6 +380,9 @@ local function setState(c, state, tx, tz)
     return
   end
   c.state, c.t, c.x, c.y, c.z, c.tx, c.tz = state, 0, x, y, z, tx, tz
+  if DEBUG then
+    game.log("photo-safari: state " .. state)
+  end
   c.base = y
 end
 
@@ -380,6 +402,9 @@ local function stepCreature(c)
     local m = (dx * dx + dz * dz) ^ 0.5
     if m < 30 then
       c.state, c.t = "feed", 0
+      if DEBUG then
+        game.log("photo-safari: state feed")
+      end
     else
       c.x, c.z = x + dx / m * 2.5, z + dz / m * 2.5
       local g = game.ground(c.x, c.base + 40, c.z)
@@ -549,6 +574,8 @@ local function drawMenu()
     local text = (sel == i and "* " or "  ") .. c.name
     if kinds < c.need then
       text = text .. ": " .. c.need .. " KINDS"
+    elseif record(i) > 0 then
+      text = text .. "   " .. record(i)
     end
     game.board(i + 1, text)
   end
@@ -604,11 +631,12 @@ local function drawReport()
   else
     local total, kinds = albumTotals()
     game.board(1, "REPORT")
-    game.board(2, "SCORE " .. total)
-    game.board(3, "KINDS " .. kinds)
+    game.board(2, "RIDE " .. rideScore)
+    game.board(3, "ALBUM " .. total)
+    game.board(4, "KINDS " .. kinds)
     for n, text in ipairs(unlocked) do
-      if n <= 5 then
-        game.board(3 + n, text)
+      if n <= 4 then
+        game.board(4 + n, text)
       end
     end
   end
@@ -733,17 +761,12 @@ local function startRide()
     end
   end
   setMode("count")
-  local lines = {"[DU] CAMERA", "[A] PICTURE"}
-  if itemOpen(1) then
-    lines[#lines + 1] = "[B] THROW"
-  end
-  if itemOpen(2) then
-    lines[#lines + 1] = "[R] ITEM"
-  end
-  if itemOpen(3) then
-    lines[#lines + 1] = "[L] WHISTLE"
+  local lines = {"[DU] CAMERA", itemOpen(1) and "[A] PICTURE [B] THROW" or "[A] PICTURE"}
+  if itemOpen(2) or itemOpen(3) then
+    lines[#lines + 1] = (itemOpen(2) and "[R] ITEM " or "") .. (itemOpen(3) and "[L] WHISTLE" or "")
   end
   lines[#lines + 1] = "[CL] [CR] LOOK"
+  lines[#lines + 1] = "[Z] AHEAD"
   legend(lines)
 end
 
@@ -772,6 +795,19 @@ local function endRide()
   end
   local total, kinds = albumTotals()
   unlocked = {}
+  rideScore = 0
+  for _, r in ipairs(report) do
+    rideScore = rideScore + r.score
+  end
+  local steps = rideScore // 50
+  if steps > 1023 then
+    steps = 1023
+  end
+  if steps * 50 > record(course) then
+    adds[#adds + 1] = {13 + (course - 1) // 3, (steps - record(course) // 50) << (10 * ((course - 1) % 3))}
+    records[course] = steps * 50
+    unlocked[#unlocked + 1] = "NEW RECORD"
+  end
   for i, c in ipairs(COURSES) do
     if beforeKinds < c.need and kinds >= c.need then
       unlocked[#unlocked + 1] = "NEW COURSE " .. c.name
@@ -938,6 +974,15 @@ local function rideFrame(f)
   else
     dist = (f - modeAt) * railLen / rideFrames()
   end
+  -- Z turns every view to where the game's own camera looks, which follows the path: first person goes off for a
+  -- frame. No call turns one player's view.
+  if recenter then
+    game.first_person("steady")
+    recenter = false
+  elseif mode == "ride" and anyPressed(Z) then
+    game.first_person("off")
+    recenter = true
+  end
   local flash = false
   for p = 0, 15 do
     local s = players[p]
@@ -1045,6 +1090,7 @@ function on_frame()
   local f = game.frame()
   if f == 1 then
     game.no_hurt(true)
+    game.view("no_hud")
     game.lock_exit(true)
     game.checkpoints(false)
   end
@@ -1062,6 +1108,9 @@ function on_frame()
     end
   end
   if going then
+    -- game.pod_next is the only call that moves the players, and the host takes it only while a pod race is on.
+    -- The race never starts: the players leave within a few frames.
+    game.pod(true)
     game.pod_next(going)
     return
   end
