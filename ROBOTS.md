@@ -2,8 +2,7 @@
 
 modworld holds mods for g64coopdx, the online co-op version of Glover (N64, USA, NGVE) on PC. A mod is a pack: a
 folder that the game reads from its `packs` folder. The game's own code lives in
-[Glovebox-360](https://github.com/Eddie-Lack/Glovebox-360), in `g64coopdx/`. Read this file, then
-[docs/making-a-mod.md](docs/making-a-mod.md).
+[Glovebox-360](https://github.com/Eddie-Lack/Glovebox-360), in `g64coopdx/`. Read this file first.
 
 | Folder or file | What it is |
 | --- | --- |
@@ -11,7 +10,6 @@ folder that the game reads from its `packs` folder. The game's own code lives in
 | `template/` | A pack to copy for a new mod |
 | `GAME` | The game's version and commit that the mods are made for |
 | `tools/` | `game.sh` fetches and builds the game, `check.sh` checks every pack, `run.sh` hosts a game with one pack |
-| `docs/` | How to make a mod here |
 | `game/` | The game's checkout, made by `tools/game.sh`. It is not committed |
 
 ## Rules
