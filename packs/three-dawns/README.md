@@ -1,6 +1,7 @@
 # Three Dawns
 
 A mod for g64coopdx: a pack of a script alone. It is a time-loop adventure for 1 to 16 players.
+It needs g64coopdx v0.19.0 or later. An older game refuses to start it.
 
 The sky falls after three days. The players win four crystals, climb the tower on the last night and beat what
 waits there. One loop is too short for all of it. A return to the first dawn starts the three days again. It takes
