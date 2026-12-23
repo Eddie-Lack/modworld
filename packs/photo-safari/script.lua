@@ -53,7 +53,7 @@ local OPENING = 60       -- frames before the menu shows, while the level's open
 local COUNTDOWN = 60     -- frames from a course's choice to the ride's start
 local GAP = 45           -- units between two players' seats on the path
 local RAIL_UP = 45       -- the path's height over the garibs it follows
-local FALL = 15          -- a glove in the air falls this far in a frame
+local FALL = 8           -- a prop's glove in the air sinks this far in a frame
 local EYE = 10           -- the view's eye over the glove
 local PITCH = -0.12      -- the view looks this far down, as a slope
 local FRAME_X = 0.62     -- the picture's half width, as a slope from the view's middle
@@ -667,15 +667,22 @@ local function setMode(m)
   hudSig = ""
   game.hud_clear()
   page = 1
-  local ride = m == "count" or m == "ride"
+  -- The report keeps the ride's view, from the path's end.
+  local ride = m == "count" or m == "ride" or m == "report"
   game.first_person(ride and "steady" or "off")
   for p = 0, 15 do
     local s = players[p]
     if s then
-      game.freeze(p, not ride)
+      game.freeze(p, m ~= "count" and m ~= "ride")
       game.legend_show(p, true)
-      if not ride and s.home then
-        game.place(p, s.home[1], s.home[2], s.home[3])
+      -- On the ride a player is a prop. A prop's glove is a ghost: it can't die, and it answers the stick in the air.
+      if ride then
+        game.disguise(p, game.props() - 1)
+      else
+        game.disguise(p)
+      end
+      if not ride and s.last then
+        game.to_start(p)
         s.last = nil
       end
     end
@@ -877,6 +884,7 @@ local function ridePlayer(p, s, dist, f)
       else
         game.log("photo-safari: player " .. (p + 1) .. " no subject")
       end
+      game.show(p, shot and (KINDS[shot.i][2] .. " " .. shot.score) or "", 30)
       if shot and (not s.roll[shot.i] or shot.score > s.roll[shot.i].score) then
         s.roll[shot.i] = shot
       end
@@ -1024,6 +1032,9 @@ function on_join(p)
   end
   game.freeze(p, not ride)
   game.legend_show(p, true)
+  if ride then
+    game.disguise(p, game.props() - 1)
+  end
 end
 
 function on_leave(p)
@@ -1070,6 +1081,12 @@ function on_frame()
   elseif mode == "count" or mode == "ride" then
     rideFrame(f)
   elseif mode == "report" then
+    for p = 0, 15 do
+      local s = players[p]
+      if s and s.last then
+        game.place(p, s.last[1], s.last[2], s.last[3])
+      end
+    end
     if anyPressed(A) then
       page = page + 1
       if page > #report + 1 then
