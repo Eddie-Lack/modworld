@@ -1,6 +1,9 @@
 /* A runner for trying a pack's script with the real game: a host and N players in one process, as tests/rom/rules.c.
  * Usage: brawlrun ROM SCRIPT EXTRA PLAYERS LEVEL FRAMES INPUTS [opt=value ...]
- * INPUTS has lines "player from to x y buttonsHex". The program's log goes to stdout. */
+ * INPUTS has lines "player from to x y buttonsHex", and may have a line "R seed from": random inputs for every player
+ * from that frame on. EXTRA is Lua text that the runner adds after the script; a test counts its checks in the globals
+ * T_PASS and T_FAIL. The program ends with 0 when the script runs, no check failed and the machines agree. With
+ * BRAWL_LOG set, the game's log goes to stderr. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,6 +16,7 @@ int G64Level(void);
 int G64LuaActive(void);
 double G64LuaGlobal(const char *name);
 const char *G64LuaShown(int player);
+extern int engine_verbose;
 
 #define MAX_PLAYERS 8
 #define LATENCY 2
@@ -63,11 +67,30 @@ static void deliver(void) {
     count = kept;
 }
 
+/* With a line "R seed from" in INPUTS, every player presses buttons at random from that frame on. */
+static uint32_t randomSeed, randomFrom;
+
+static uint32_t mix(uint32_t v) {
+    v ^= v >> 16; v *= 0x7feb352du; v ^= v >> 15; v *= 0x846ca68bu; v ^= v >> 16;
+    return v;
+}
+
 static rb_input controller(int p, uint32_t f) {
     rb_input in;
     int i;
     memset(&in, 0, sizeof in);
     in.present = 1;
+    if (randomSeed && f >= randomFrom) {
+        uint32_t slow = mix(randomSeed + (uint32_t)p * 7919u + (f / 12) * 104729u);
+        uint32_t fast = mix(randomSeed * 31u + (uint32_t)p * 15485863u + (f / 3) * 32452843u);
+        in.x = (int8_t)((int)(slow & 0xFF) - 128) * 5 / 8;
+        in.y = (int8_t)((int)((slow >> 8) & 0xFF) - 128) * 5 / 8;
+        if (fast % 5 == 0) in.buttons |= 0x4000;
+        if (fast % 11 == 1) in.buttons |= 0x8000;
+        if (fast % 13 == 2) in.buttons |= 0x2000;
+        if ((slow >> 16) % 9 == 0) in.buttons |= 0x0010;
+        if ((slow >> 20) % 7 == 0) in.buttons |= 0x4000;
+    }
     for (i = 0; i < nspans; i++)
         if (spans[i].p == p && f >= spans[i].from && f < spans[i].to) {
             in.x = (int8_t)spans[i].x; in.y = (int8_t)spans[i].y; in.buttons |= (uint16_t)spans[i].buttons;
@@ -100,15 +123,22 @@ int main(int argc, char **argv) {
     unsigned desyncs = 0;
     FILE *in;
     if (argc < 8) { printf("usage\n"); return 2; }
+
     n = atoi(argv[4]); level = atoi(argv[5]); frames = atoi(argv[6]);
     in = fopen(argv[7], "r");
     if (in) {
         span s;
-        while (nspans < 4096 && fscanf(in, "%d %u %u %d %d %x", &s.p, &s.from, &s.to, &s.x, &s.y, &s.buttons) == 6)
-            spans[nspans++] = s;
+        char line[128];
+        while (nspans < 4096 && fgets(line, sizeof line, in)) {
+            if (sscanf(line, "R %u %u", &randomSeed, &randomFrom) == 2)
+                continue;
+            if (sscanf(line, "%d %u %u %d %d %x", &s.p, &s.from, &s.to, &s.x, &s.y, &s.buttons) == 6)
+                spans[nspans++] = s;
+        }
         fclose(in);
     }
     engine_default_options(&opt);
+    opt.verbose = getenv("BRAWL_LOG") != NULL;
     e = engine_create(argv[1], &opt, err, sizeof err);
     if (!e) { printf("FAIL engine: %s\n", err); return 1; }
     boot = malloc(engine_state_size(e));
@@ -160,12 +190,11 @@ int main(int argc, char **argv) {
     rb_engine_game_enter(g64_iclient_game(player[0]));
     printf("END level %d active %d shown0 '%s' desyncs %u matches %u mismatches %u\n", G64Level(), G64LuaActive(),
            G64LuaShown(0), desyncs, g64_ihost_hash_matches(host), g64_ihost_hash_mismatches(host));
-    for (a = 0; a < 40; a++) {
-        char name[16];
-        double v;
-        snprintf(name, sizeof name, "R%d", a);
-        v = G64LuaGlobal(name);
-        if (v != 0) printf("%s = %g\n", name, v);
+    {
+        /* A test script counts its checks in T_PASS and T_FAIL. -1 is a script without them. */
+        double pass = G64LuaGlobal("T_PASS"), fail = G64LuaGlobal("T_FAIL"), mismatches = g64_ihost_hash_mismatches(host);
+        int active = G64LuaActive();
+        printf("T_PASS %g T_FAIL %g\n", pass, fail);
+        return desyncs == 0 && mismatches == 0 && active && fail <= 0 ? 0 : 1;
     }
-    return 0;
 }

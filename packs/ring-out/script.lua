@@ -1,4 +1,1181 @@
--- Ring Out: a platform brawl. This file is a start only. docs/notes.md has the design and what is left.
+-- Ring Out: a platform brawl.
+--
+-- Each hit adds damage, shown as a number. More damage makes each hit launch a glove further. A glove that leaves
+-- the ring is out and comes back at the middle. A match runs on a timer or on stocks (lives). docs/notes.md has the
+-- design and the numbers' reasons.
+--
+-- A fighter is a player's glove (numbers 0 to 15) or a shadow (numbers 16 to 18). A shadow is the game's hunter with
+-- rules of this script: it has damage, it is launched, and it can be out.
+--
+-- Times are in frames, 20 to a second. Every number here is this mod's own.
+
+game.pause_row("checkpoint", false)
+game.pause_row("hub", false)
+
+---------------------------------------------------------------------------------------------------------------------
+-- Options
+
+local function opt_mode() return game.option(0, "MODE", 0, 0, 1, 1, "TIME|STOCK") end
+local function opt_time() return game.option(1, "TIME", 3, 1, 10, 1, "MIN") * 1200 end
+local function opt_stocks() return game.option(2, "STOCKS", 3, 1, 9, 1) end
+local function opt_items() return game.option(3, "ITEMS", 2, 0, 3, 1, "OFF|LOW|MEDIUM|HIGH") end
+local function opt_launch() return game.option(4, "LAUNCH", 100, 50, 200, 10) / 100 end
+local function opt_shadows() return game.option(5, "SHADOWS", 1, 0, 3, 1) end
+local function opt_shadow_level() return game.option(6, "SHADOW LEVEL", 3, 1, 6, 1) end
+local function opt_next() return game.option(7, "NEXT STAGE", 0, 0, 2, 1, "SAME|NEXT|RANDOM") end
+
+---------------------------------------------------------------------------------------------------------------------
+-- Stages
+--
+-- cx, cz: the middle. floor: the ground's height at the middle. spawn: how far from the middle the fighters start.
+-- bottom, top, far: a fighter below, above or farther out than these is out. ring: with it, a fighter who stands on
+-- the ground farther out than this is out. marks: pick-ups show the ring's edge. back: how high above the floor a fighter
+-- comes back. edge: how far out the ground goes: the items fall inside it, and a shadow that walks stays inside
+-- it.
+
+local STAGES = {
+  [13] = {cx = 0, cz = 0, floor = -10, spawn = 250, bottom = -150, top = 270, far = 850, back = 110, edge = 460, ring = 505},
+  [18] = {cx = 0, cz = 0, floor = 25, spawn = 170, bottom = -110, top = 305, far = 650, back = 110, edge = 255},
+  [23] = {cx = 150, cz = 100, floor = -32, spawn = 140, bottom = -45, top = 250, far = 750, back = 110, edge = 230},
+  [33] = {cx = 0, cz = 0, floor = -408, spawn = 110, bottom = -545, top = -130, far = 520, back = 100, edge = 170},
+  [38] = {cx = 0, cz = 250, floor = 0, spawn = 200, bottom = -200, top = 280, far = 800, back = 110, ring = 340, edge = 320, marks = true},
+}
+local STAGE_ORDER = {38, 18, 13, 33, 23}
+
+---------------------------------------------------------------------------------------------------------------------
+-- Moves
+--
+-- dmg: the damage a hit adds. base, growth: the launch is base + growth * the victim's damage / 100. flat: the part
+-- of the launch that goes along the ground. lift: the part that goes up. reach: how near the victim must be. arc:
+-- the move hits only in front of the glove.
+
+local MOVES = {
+  jab = {dmg = 3, base = 1.5, growth = 2.5, flat = 1, lift = 0.4, reach = 52, arc = true},
+  air = {dmg = 5, base = 3, growth = 5, flat = 0.9, lift = 1.2, reach = 50, arc = true},
+  smash = {dmg = 10, base = 8, growth = 16, flat = 1, lift = 0.5, reach = 64, arc = true},
+  spin = {dmg = 7, base = 5, growth = 9, flat = 1, lift = 0.5, reach = 44},
+  rise = {dmg = 2, base = 2, growth = 3, flat = 0.3, lift = 3, reach = 40},
+  spike = {dmg = 8, base = 4, growth = 6, flat = 0.6, lift = -6, reach = 38},
+  shock = {dmg = 9, base = 5, growth = 10, flat = 0.7, lift = 1.0, reach = 95},
+  ball = {dmg = 6, base = 4, growth = 10, flat = 1, lift = 0.6, reach = 34},
+  shadow = {dmg = 6, base = 5, growth = 10, flat = 1, lift = 0.6, reach = 34},
+  mine = {dmg = 25, base = 8, growth = 12, flat = 0.5, lift = 1.5, reach = 0},
+  hazard = {dmg = 8, base = 0, growth = 0, flat = 0, lift = 0, reach = 0},
+}
+
+local B, Z, R, L = 0x4000, 0x2000, 0x0010, 0x0020
+
+local JAB_FRAMES = 8          -- B let go sooner than this is a jab; held longer, it charges
+local CHARGE_FRAMES = 24      -- frames from the start of the charge to a full charge
+local CHARGE_HOLD = 44        -- a charge held this long goes off by itself
+local SLIDE_KEEP = 0.88       -- the part of a launch's speed that each frame keeps
+local SAFE_FRAMES = 60        -- a fighter who came back cannot be hit for this long
+local CREDIT_FRAMES = 200     -- a ring-out counts for the last fighter who hit within this time
+local GUARD_FULL = 60
+local GUARD_BREAK = 50        -- frames a fighter with a broken guard stands still
+local COUNT_FRAMES = 60
+local END_FRAMES = 160
+local SUDDEN_DAMAGE = 300
+
+-- Pick-ups, by the game's kinds. MARK shows the ring's edge and is never taken.
+local MARK, HEAL, MINE, GIANT, SPEED, VANISH, ROTOR = 6, 3, 1, 4, 5, 14, 0
+local ITEM_KINDS = {HEAL, HEAL, MINE, GIANT, SPEED, VANISH, ROTOR}
+local ITEM_EVERY = {0, 600, 360, 200}
+local ITEM_LIFE = 400
+local ITEM_MAX = 3
+local GIANT_FRAMES = 300
+
+---------------------------------------------------------------------------------------------------------------------
+-- State
+
+local S = {
+  phase = "wait",   -- "wait", "count", "fight", "end"
+  from = 0,         -- the frame the phase began
+  stage = nil,
+  fighters = {},    -- by number, 0 to 18
+  here = {},        -- the players in this level
+  sudden = false,
+  stock = false,    -- the match counts stocks
+  length = 0,       -- the match's frames, in a match on time
+  winner = nil,     -- the winner's number, or -1 for a draw
+  items = {},       -- {index, kind, born}
+  marks = 0,        -- the pick-ups below this index are the ring's marks
+  marked = false,
+  nextItem = 0,
+  matches = 0,
+  frozen = {}, grey = {}, watching = {}, legend = {}, prev = {},
+  hurt = {},        -- from before_hurt: hits by the level, by player
+  took = {},        -- from before_pickup: the kind a player touched, by player
+  gone = false,     -- the next stage was asked for
+}
+
+local function now() return game.frame() end
+
+local function is_shadow(id) return id >= 16 end
+
+local function sqrt(v) return v ^ 0.5 end
+
+-- Where a fighter is: three numbers, or nothing.
+local function where(f)
+  if is_shadow(f.id) then
+    if f.launch then return f.x, f.y, f.z end
+    return game.hunter_pos(f.id - 16)
+  end
+  return game.pos(f.id)
+end
+
+local function set_freeze(p, on)
+  if S.frozen[p] ~= on then
+    S.frozen[p] = on
+    game.freeze(p, on)
+  end
+end
+
+local function set_grey(p, on)
+  if S.grey[p] ~= on then
+    S.grey[p] = on
+    game.set_out(p, on)
+  end
+end
+
+local function set_watch(p, q)
+  if S.watching[p] ~= q then
+    S.watching[p] = q
+    if q then game.watch(p, q) else game.watch(p) end
+  end
+end
+
+local function each_fighter(fn)
+  for id = 0, 18 do
+    local f = S.fighters[id]
+    if f then fn(f) end
+  end
+end
+
+local function count_in()
+  local n = 0
+  each_fighter(function(f) if f.inMatch then n = n + 1 end end)
+  return n
+end
+
+local function count_players()
+  local n = 0
+  for p = 0, 15 do
+    if S.here[p] then n = n + 1 end
+  end
+  return n
+end
+
+-- The stage of this level. A level that the table lacks gets a ring round the first player's place.
+local function find_stage()
+  local st = STAGES[game.level()]
+  if st then return st end
+  for p = 0, 15 do
+    if S.here[p] then
+      local x, y, z = game.pos(p)
+      local g = game.ground(x, y + 50, z) or y
+      return {cx = x, cz = z, floor = g, spawn = 180, bottom = g - 200, top = g + 280, far = 800, back = 110,
+              ring = 340, edge = 320, marks = true}
+    end
+  end
+  return nil
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- Fighters
+
+local function new_fighter(id)
+  return {
+    id = id, dmg = 0, stocks = 0, kos = 0, falls = 0, inMatch = true,
+    fx = 0, fz = 1,              -- the way the fighter faces: the way it last moved
+    lx = nil, lz = nil,          -- its place in the frame before
+    safeUntil = 0, stunUntil = 0, coolUntil = 0,
+    lastBy = nil, lastAt = -1000,
+    launch = nil,                -- {vx, vz}: the speed of a launch along the ground
+    guard = GUARD_FULL, guarding = false,
+    bDown = nil, charging = false,
+    attack = nil,                -- {move, until, hit = {}, power}
+    slamUntil = 0,
+    giantUntil = 0,
+    msg = nil, msgUntil = 0,
+    letGo = nil,                 -- see let_go
+    pendingPut = nil,            -- a placement that waits until the glove has let go of its ball
+    pending = nil,               -- a launch that waits until the glove has let go of its ball
+    wasDying = false,
+  }
+end
+
+-- The place where fighter number n of count starts, on a circle round the middle.
+local function start_place(st, n, count)
+  local a = 6.2831853 * n / math.max(count, 1)
+  return st.cx + st.spawn * math.sin(a), st.cz + st.spawn * math.cos(a)
+end
+
+local function shadow_level() return opt_shadow_level() end
+
+local function put_shadow(f, x, y, z, wait)
+  f.x, f.y, f.z = x, y, z
+  game.hunter(f.id - 16, shadow_level(), x, y, z, wait)
+end
+
+-- Puts a player's glove at a place now.
+local function place_glove(f, x, z, height)
+  local y = (game.ground(x, S.stage.floor + 150, z) or S.stage.floor) + 13 + height
+  game.place(f.id, x, y, z)
+  -- settle puts the glove there again if something pulls it back in the next frames.
+  f.settle = {x = x, y = y, z = z, last = now() + 8}
+end
+
+-- Puts a fighter at a place above the ground, at rest. A glove that holds its ball is pulled back to the ball, so
+-- it lets go of the ball first (let_go), and comes to the place 3 frames later.
+local function put(f, x, z, height)
+  local st = S.stage
+  f.launch = nil
+  f.pending = nil
+  f.attack = nil
+  f.charging = false
+  f.bDown = nil
+  f.slamUntil = 0
+  f.lx, f.lz = nil, nil
+  if is_shadow(f.id) then
+    f.vy = 0
+    put_shadow(f, x, (game.ground(x, st.floor + 200, z) or st.floor), z, 30)
+  elseif game.has_ball(f.id) or f.letGo then
+    f.pendingPut = {x, z, height}
+    f.letGo = f.letGo or 0
+  else
+    place_glove(f, x, z, height)
+  end
+end
+
+local function settle(f)
+  local s = f.settle
+  local x, y, z = game.pos(f.id)
+  if now() > s.last then
+    f.settle = nil
+  elseif (x - s.x) * (x - s.x) + (z - s.z) * (z - s.z) > 900 then
+    game.place(f.id, s.x, s.y, s.z)
+  end
+end
+
+local function say(f, text, frames)
+  f.msg = text
+  f.msgUntil = now() + frames
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- Hits and launches
+
+-- Fighter att (or nil) hits fighter vic with a move, along dx, dz. power scales the damage and the launch.
+local function hit(att, vic, mv, dx, dz, power)
+  local t = now()
+  if not vic.inMatch or vic.safeUntil > t or S.phase ~= "fight" then return false end
+  power = power or 1
+  if att and att.giantUntil > t then power = power * 1.3 end
+  local len = sqrt(dx * dx + dz * dz)
+  if len < 0.01 then
+    dx, dz = (att and att.fx or 0), (att and att.fz or 1)
+  else
+    dx, dz = dx / len, dz / len
+  end
+  if att then
+    vic.lastBy = att.id
+    vic.lastAt = t
+  end
+  if vic.guarding then
+    -- A guard takes a quarter of the damage and no launch. Each hit wears it down.
+    vic.dmg = math.min(vic.dmg + mv.dmg * power * 0.25, 999)
+    vic.guard = vic.guard - mv.dmg * power * 3
+    if vic.guard <= 0 then
+      vic.guard = 0
+      vic.guarding = false
+      vic.stunUntil = t + GUARD_BREAK
+      vic.coolUntil = t + GUARD_BREAK
+    end
+    return true
+  end
+  vic.dmg = math.min(vic.dmg + mv.dmg * power, 999)
+  local k = (mv.base + mv.growth * vic.dmg / 100) * power * opt_launch()
+  if vic.giantUntil > t then k = k * 0.6 end
+  if k <= 0 then return true end
+  local up = k * mv.lift
+  local launch = {vx = dx * k * mv.flat, vz = dz * k * mv.flat, up = up}
+  vic.stunUntil = t + math.floor(math.min(4 + k * 0.8, 40))
+  vic.attack = nil
+  vic.charging = false
+  vic.bDown = nil
+  vic.slamUntil = 0
+  vic.settle = nil
+  vic.pendingPut = nil
+  if is_shadow(vic.id) then
+    local x, y, z = where(vic)
+    vic.x, vic.y, vic.z = x, y, z
+    vic.vy = math.max(up * 0.35, 2)
+    vic.launch = launch
+  elseif game.has_ball(vic.id) or vic.letGo then
+    -- A glove that holds its ball lets go of it first. The launch starts when it has.
+    vic.pending = launch
+    vic.stunUntil = vic.stunUntil + 3
+    if not vic.letGo then vic.letGo = 0 end
+  else
+    vic.launch = launch
+    game.push(vic.id, 0, math.max(math.min(up, 200), -200), 0)
+  end
+  return true
+end
+
+-- A glove lets go of its ball. The game has no call for it. A glove that looked like an object gets its ball back
+-- beside it, so the glove looks like one for two frames. letGo counts them. A launch that waited starts after.
+local function let_go(f)
+  local p = f.id
+  if f.letGo == 0 then
+    game.disguise(p, 0)
+    f.letGo = 1
+  elseif f.letGo == 1 then
+    f.letGo = 2
+  else
+    game.disguise(p)
+    f.letGo = nil
+    if f.pendingPut then
+      local to = f.pendingPut
+      f.pendingPut = nil
+      f.pending = nil
+      place_glove(f, to[1], to[2], to[3])
+    elseif f.pending then
+      f.launch = f.pending
+      f.pending = nil
+      game.push(p, 0, math.max(math.min(f.launch.up, 200), -200), 0)
+    end
+  end
+end
+
+-- Moves a launched player along the ground. The game moves the glove up and down.
+local function slide_player(f)
+  local l = f.launch
+  local x, y, z = game.pos(f.id)
+  local nx, nz = x + l.vx, z + l.vz
+  local g = game.ground(nx, y + 60, nz)
+  if g and g > y + 30 then
+    -- Something high is in the way. The launch ends here.
+    f.launch = nil
+    return
+  end
+  game.place(f.id, nx, y, nz)
+  l.vx, l.vz = l.vx * SLIDE_KEEP, l.vz * SLIDE_KEEP
+  if l.vx * l.vx + l.vz * l.vz < 2 then f.launch = nil end
+end
+
+-- Moves a launched shadow. The script moves it up and down too.
+local function slide_shadow(f)
+  local l = f.launch
+  f.x, f.z = f.x + l.vx, f.z + l.vz
+  f.vy = f.vy - 2.2
+  f.y = f.y + f.vy
+  l.vx, l.vz = l.vx * SLIDE_KEEP, l.vz * SLIDE_KEEP
+  local g = game.ground(f.x, f.y + 60, f.z)
+  local landed = false
+  if g and f.y <= g and f.vy <= 0 then
+    f.y = g
+    f.vy = 0
+    landed = true
+  end
+  if landed and l.vx * l.vx + l.vz * l.vz < 2 then
+    f.launch = nil
+    put_shadow(f, f.x, f.y, f.z, math.max(f.stunUntil - now(), 6))
+  else
+    game.hunter(f.id - 16, shadow_level(), f.x, f.y, f.z, 4)
+  end
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- Ring-outs
+
+local function first_in(skip)
+  for id = 0, 15 do
+    local f = S.fighters[id]
+    if f and f.inMatch and id ~= skip then return id end
+  end
+  return nil
+end
+
+local function leave_match(f)
+  f.inMatch = false
+  f.guarding = false
+  f.launch = nil
+  if is_shadow(f.id) then
+    game.hunter(f.id - 16)
+  else
+    set_grey(f.id, true)
+    set_watch(f.id, first_in(f.id))
+  end
+end
+
+local function come_back(f)
+  local st = S.stage
+  f.dmg = S.sudden and SUDDEN_DAMAGE or 0
+  f.safeUntil = now() + SAFE_FRAMES
+  f.stunUntil = 0
+  f.guard = GUARD_FULL
+  f.guarding = false
+  f.lastBy = nil
+  f.giantUntil = 0
+  put(f, st.cx, st.cz, st.back)
+end
+
+-- Fighter f is out of the ring.
+local function ring_out(f)
+  local t = now()
+  local by = f.lastBy and (t - f.lastAt) <= CREDIT_FRAMES and S.fighters[f.lastBy] or nil
+  if by == f then by = nil end
+  f.falls = f.falls + 1
+  if by then
+    by.kos = by.kos + 1
+    say(by, "KO", 30)
+  end
+  say(f, "OUT", 40)
+  if S.stock then
+    f.stocks = f.stocks - 1
+    if f.stocks <= 0 then
+      leave_match(f)
+      return
+    end
+  end
+  come_back(f)
+end
+
+local function check_ring(f)
+  local st = S.stage
+  local x, y, z = where(f)
+  if not x then return end
+  local shadow = is_shadow(f.id)
+  local foot = shadow and y or y - 13
+  local dx, dz = x - st.cx, z - st.cz
+  local d2 = dx * dx + dz * dz
+  local out = foot < st.bottom or foot > st.top or d2 > st.far * st.far
+  if not out and st.ring and d2 > st.ring * st.ring then
+    if shadow then
+      out = not f.launch
+    else
+      out = game.on_ground(f.id)
+    end
+  end
+  if out then ring_out(f) end
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- The players' moves
+
+local function can_act(f, t)
+  return S.phase == "fight" and f.inMatch and t >= f.stunUntil and t >= f.coolUntil and not f.launch and
+    not f.letGo and not game.dying(f.id)
+end
+
+local function start_attack(f, mv, frames, power)
+  f.attack = {move = mv, last = now() + frames, hit = {}, power = power or 1}
+end
+
+-- The hits of fighter f's attack in this frame.
+local function run_attack(f)
+  local a = f.attack
+  local t = now()
+  if t > a.last then
+    f.attack = nil
+    return
+  end
+  local x, y, z = where(f)
+  if not x then return end
+  local mv = a.move
+  each_fighter(function(v)
+    if v == f or a.hit[v.id] or not v.inMatch then return end
+    local vx, vy, vz = where(v)
+    if not vx then return end
+    if is_shadow(v.id) then vy = vy + 13 end
+    local dx, dy, dz = vx - x, vy - y, vz - z
+    if dy > 60 or dy < -60 then return end
+    local d2 = dx * dx + dz * dz
+    if d2 > mv.reach * mv.reach then return end
+    if mv.arc and d2 > 400 and dx * f.fx + dz * f.fz < -0.2 * sqrt(d2) then return end
+    if hit(f, v, mv, dx, dz, a.power) then a.hit[v.id] = true end
+  end)
+end
+
+-- A slam: gloves under it are sent down, and its landing sends gloves near it up.
+local function run_slam(f)
+  local t = now()
+  local p = f.id
+  local x, y, z = game.pos(p)
+  local landed = game.on_ground(p)
+  each_fighter(function(v)
+    if v == f or not v.inMatch then return end
+    local vx, vy, vz = where(v)
+    if not vx then return end
+    if is_shadow(v.id) then vy = vy + 13 end
+    local dx, dy, dz = vx - x, vy - y, vz - z
+    local d2 = dx * dx + dz * dz
+    if landed then
+      if d2 < MOVES.shock.reach * MOVES.shock.reach and dy > -40 and dy < 40 then hit(f, v, MOVES.shock, dx, dz) end
+    elseif not f.slamHit[v.id] and d2 < MOVES.spike.reach * MOVES.spike.reach and dy < 0 and dy > -70 then
+      if hit(f, v, MOVES.spike, dx, dz) then f.slamHit[v.id] = true end
+    end
+  end)
+  if landed or t > f.slamUntil then
+    f.slamUntil = 0
+    f.coolUntil = t + 8
+  end
+end
+
+local function player_input(f)
+  local p = f.id
+  local t = now()
+  local b = game.buttons(p) or 0
+  local was = S.prev[p] or 0
+  S.prev[p] = b
+  local act = can_act(f, t)
+  local ball = game.has_ball(p)
+  local ground = game.on_ground(p)
+
+  -- The guard: R held on the ground.
+  if f.guarding then
+    f.guard = f.guard - 1
+    if b & R == 0 or not act then
+      f.guarding = false
+      f.coolUntil = math.max(f.coolUntil, t + 6)
+    elseif f.guard <= 0 then
+      f.guard = 0
+      f.guarding = false
+      f.stunUntil = t + GUARD_BREAK
+      f.coolUntil = t + GUARD_BREAK
+    end
+  else
+    if f.guard < GUARD_FULL then f.guard = math.min(f.guard + 0.5, GUARD_FULL) end
+    if act and b & R ~= 0 and ground and not ball and not f.charging and f.guard >= 10 then
+      f.guarding = true
+      f.bDown = nil
+    end
+  end
+  if f.guarding then return end
+
+  -- B: a jab, an air hit, or a charged smash.
+  if not act or ball then
+    if f.charging then f.charging = false end
+    f.bDown = nil
+    return
+  end
+  if b & B ~= 0 and was & B == 0 then
+    if ground then
+      f.bDown = t
+    else
+      start_attack(f, MOVES.air, 3)
+      game.push(p, f.fx * 15, 0, f.fz * 15)
+      f.coolUntil = t + 10
+    end
+    return
+  end
+  if not f.bDown then return end
+  local held = t - f.bDown
+  if b & B ~= 0 then
+    if held >= JAB_FRAMES then f.charging = true end
+    if held < CHARGE_HOLD then return end
+  end
+  -- B is let go, or the charge is at its end.
+  if f.charging then
+    local c = math.min((held - JAB_FRAMES) / CHARGE_FRAMES, 1)
+    start_attack(f, MOVES.smash, 4, 1 + 0.5 * c)
+    game.push(p, f.fx * 28, 0, f.fz * 28)
+    f.coolUntil = t + 16
+  else
+    start_attack(f, MOVES.jab, 3)
+    game.push(p, f.fx * 14, 0, f.fz * 14)
+    f.coolUntil = t + 7
+  end
+  f.charging = false
+  f.bDown = nil
+end
+
+function on_action(p, name)
+  local f = S.fighters[p]
+  if not f or not f.inMatch or S.phase ~= "fight" or now() < f.stunUntil then return end
+  if name == "cartwheel" then
+    start_attack(f, MOVES.spin, 10)
+  elseif name == "double_jump" then
+    start_attack(f, MOVES.rise, 5)
+  elseif name == "slam" then
+    f.slamUntil = now() + 40
+    f.slamHit = {}
+    f.attack = nil
+  end
+end
+
+-- A ball that flies fast hits the fighters in its way. The hit counts for the ball's owner.
+local function run_ball(f)
+  local p = f.id
+  local bx, by, bz = game.ball_pos(p)
+  if not bx then return end
+  local o = f.ball
+  f.ball = {bx, by, bz}
+  if not o or game.has_ball(p) then
+    f.ballHit = nil
+    return
+  end
+  -- Only the speed along the ground counts: a ball that falls or bounces on the spot hits no one.
+  local vx, vz = bx - o[1], bz - o[3]
+  local speed = sqrt(vx * vx + vz * vz)
+  if speed < 6 or speed > 80 then
+    if speed < 3 then f.ballHit = nil end
+    return
+  end
+  f.ballHit = f.ballHit or {}
+  each_fighter(function(v)
+    if v == f or f.ballHit[v.id] or not v.inMatch then return end
+    local x, y, z = where(v)
+    if not x then return end
+    if is_shadow(v.id) then y = y + 13 end
+    local dx, dy, dz = x - bx, y - by, z - bz
+    if dx * dx + dy * dy + dz * dz < MOVES.ball.reach * MOVES.ball.reach then
+      if hit(f, v, MOVES.ball, vx, vz, math.min(0.5 + speed / 15, 2)) then f.ballHit[v.id] = true end
+    end
+  end)
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- Shadows
+
+local function run_shadow(f)
+  local t = now()
+  local k = f.id - 16
+  if f.launch then
+    slide_shadow(f)
+    return
+  end
+  if t < f.stunUntil then return end
+  -- A shadow that walks follows the gloves and knows no edge. The script keeps it inside the stage's edge.
+  local st = S.stage
+  local sx, sy, sz = game.hunter_pos(k)
+  if sx then
+    local dx, dz = sx - st.cx, sz - st.cz
+    local d2 = dx * dx + dz * dz
+    if d2 > st.edge * st.edge then
+      local m = (st.edge - 12) / sqrt(d2)
+      local x, z = st.cx + dx * m, st.cz + dz * m
+      put_shadow(f, x, game.ground(x, st.floor + 150, z) or st.floor, z, 8)
+      return
+    end
+  end
+  local p = game.hunter_touch(k)
+  if p and t >= f.coolUntil then
+    local v = S.fighters[p]
+    local x, y, z = game.hunter_pos(k)
+    if v and v.inMatch and x then
+      local vx, vy, vz = game.pos(p)
+      if hit(f, v, MOVES.shadow, vx - x, vz - z, 0.8 + shadow_level() * 0.1) then
+        f.coolUntil = t + 34 - shadow_level() * 2
+        -- The shadow stands still for a moment after its hit.
+        put_shadow(f, x, y, z, 16 - shadow_level())
+      end
+    end
+  end
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- Items
+
+local function spawn_item()
+  local st = S.stage
+  local a = game.random() * 6.2831853
+  local r = st.edge * (0.15 + 0.75 * game.random())
+  local x, z = st.cx + r * math.sin(a), st.cz + r * math.cos(a)
+  local g = game.ground(x, st.floor + 150, z)
+  if not g or g < st.bottom + 20 or g > st.floor + 120 then return end
+  local kind = ITEM_KINDS[game.random(#ITEM_KINDS)]
+  local index = game.pickup_count()
+  local ok
+  if kind == GIANT then
+    ok = game.spawn_pickup(kind, x, g + 14, z, GIANT_FRAMES)
+  else
+    ok = game.spawn_pickup(kind, x, g + 14, z, 200)
+  end
+  if ok then S.items[#S.items + 1] = {index = index, kind = kind, born = now()} end
+end
+
+local function clear_items()
+  for i = 1, #S.items do game.remove_pickup(S.items[i].index) end
+  S.items = {}
+end
+
+-- Takes item i for fighter f: the items with a meaning of this mod's own.
+local function take_item(i, f)
+  local it = S.items[i]
+  game.remove_pickup(it.index)
+  table.remove(S.items, i)
+  if it.kind == HEAL then
+    f.dmg = math.max(f.dmg - 40, 0)
+    say(f, "-40", 30)
+  elseif it.kind == MINE then
+    local by = f.lastBy and S.fighters[f.lastBy] or nil
+    hit(nil, f, MOVES.mine, game.random() - 0.5, game.random() - 0.5)
+    if by then f.lastBy = by.id end
+  end
+end
+
+local function run_items()
+  local t = now()
+  local level = opt_items()
+  -- What the players touched in the frame before.
+  for p = 0, 15 do
+    local kind = S.took[p]
+    local f = S.fighters[p]
+    if kind and f and f.inMatch then
+      local x, y, z = game.pos(p)
+      for i = #S.items, 1, -1 do
+        local it = S.items[i]
+        if it.kind == kind then
+          local ix, iy, iz, _, there = game.pickup(it.index)
+          if ix and (ix - x) * (ix - x) + (iz - z) * (iz - z) < 80 * 80 then
+            if kind == HEAL or kind == MINE then
+              take_item(i, f)
+            else
+              if kind == GIANT then f.giantUntil = t + GIANT_FRAMES end
+              table.remove(S.items, i)
+            end
+            break
+          end
+        end
+      end
+    end
+    S.took[p] = nil
+  end
+  for i = #S.items, 1, -1 do
+    if t - S.items[i].born > ITEM_LIFE then
+      game.remove_pickup(S.items[i].index)
+      table.remove(S.items, i)
+    end
+  end
+  if level > 0 and t >= S.nextItem then
+    S.nextItem = t + ITEM_EVERY[level + 1]
+    if #S.items < ITEM_MAX then spawn_item() end
+  end
+end
+
+-- A hook: it may only set the script's own variables.
+function before_pickup(p, kind)
+  if kind == MARK then return false end
+  if S.phase ~= "fight" then return false end
+  S.took[p] = kind
+  if kind == HEAL or kind == MINE then return false end
+  return true
+end
+
+-- A hook: a hit by the level adds damage in place of a health point.
+function before_hurt(p, points)
+  S.hurt[p] = (S.hurt[p] or 0) + 1
+  return false
+end
+
+-- The marks of the ring's edge: pick-ups that no glove can take.
+local function make_marks()
+  local st = S.stage
+  if S.marked or not st.marks then return end
+  S.marked = true
+  for n = 0, 19 do
+    local a = 6.2831853 * n / 20
+    game.spawn_pickup(MARK, st.cx + st.ring * math.sin(a), st.floor + 14, st.cz + st.ring * math.cos(a))
+  end
+  S.marks = game.pickup_count()
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- The match
+
+local function start_match()
+  local st = find_stage()
+  if not st then return end
+  S.stage = st
+  S.matches = S.matches + 1
+  S.stock = opt_mode() == 1
+  S.length = opt_time()
+  S.sudden = false
+  S.winner = nil
+  S.fighters = {}
+  clear_items()
+  make_marks()
+  local list = {}
+  for p = 0, 15 do
+    if S.here[p] then list[#list + 1] = p end
+  end
+  local shadows = opt_shadows()
+  for k = 0, 2 do
+    if k < shadows then list[#list + 1] = 16 + k else game.hunter(k) end
+  end
+  for n = 1, #list do
+    local f = new_fighter(list[n])
+    f.stocks = opt_stocks()
+    S.fighters[f.id] = f
+    local x, z = start_place(st, n - 1, #list)
+    f.fx, f.fz = st.cx - x, st.cz - z
+    local len = sqrt(f.fx * f.fx + f.fz * f.fz)
+    if len > 0 then f.fx, f.fz = f.fx / len, f.fz / len end
+    if is_shadow(f.id) then
+      f.vy = 0
+      put_shadow(f, x, game.ground(x, st.floor + 200, z) or st.floor, z, COUNT_FRAMES + 10)
+    else
+      set_grey(f.id, false)
+      set_watch(f.id, nil)
+      put(f, x, z, 0)
+    end
+  end
+  S.phase = "count"
+  S.from = now()
+  S.nextItem = now() + COUNT_FRAMES + 200
+end
+
+-- A player who comes during a match fights from now on.
+local function join_match(p)
+  local f = new_fighter(p)
+  local least = opt_stocks()
+  each_fighter(function(o) if o.inMatch and o.stocks < least then least = o.stocks end end)
+  f.stocks = math.max(least, 1)
+  S.fighters[p] = f
+  if S.sudden then
+    leave_match(f)
+  else
+    come_back(f)
+  end
+end
+
+local function score(f) return f.kos - f.falls end
+
+local function end_match(winner)
+  S.winner = winner
+  S.phase = "end"
+  S.from = now()
+  clear_items()
+  each_fighter(function(f)
+    f.launch = nil
+    f.attack = nil
+    f.guarding = false
+    f.charging = false
+    if is_shadow(f.id) then game.hunter(f.id - 16) end
+  end)
+end
+
+-- The time is up: the best score wins. A tie goes on as a sudden death between the tied fighters.
+local function time_up()
+  local best, tied = nil, 0
+  each_fighter(function(f)
+    if not f.inMatch then return end
+    if not best or score(f) > score(best) then
+      best, tied = f, 1
+    elseif score(f) == score(best) then
+      tied = tied + 1
+    end
+  end)
+  if not best then
+    end_match(-1)
+  elseif tied == 1 then
+    end_match(best.id)
+  else
+    local top = score(best)
+    S.sudden = true
+    S.stock = true
+    each_fighter(function(f)
+      if not f.inMatch then return end
+      if score(f) == top then
+        f.stocks = 1
+        come_back(f)
+      else
+        leave_match(f)
+      end
+    end)
+  end
+end
+
+local function next_stage()
+  local kind = opt_next()
+  if kind == 0 then return nil end
+  local at = 1
+  for i = 1, #STAGE_ORDER do
+    if STAGE_ORDER[i] == game.level() then at = i end
+  end
+  if kind == 1 then return STAGE_ORDER[at % #STAGE_ORDER + 1] end
+  local pick = game.random(#STAGE_ORDER - 1)
+  if pick >= at then pick = pick + 1 end
+  return STAGE_ORDER[pick]
+end
+
+local function run_fight()
+  local t = now()
+  -- Hits by the level.
+  for p = 0, 15 do
+    if S.hurt[p] then
+      local f = S.fighters[p]
+      if f and f.inMatch then hit(nil, f, MOVES.hazard, 0, 0) end
+      S.hurt[p] = nil
+    end
+  end
+  each_fighter(function(f)
+    if not f.inMatch then return end
+    if is_shadow(f.id) then
+      run_shadow(f)
+    else
+      local p = f.id
+      if game.dying(p) then
+        f.wasDying = true
+        return
+      end
+      if f.wasDying then
+        -- The game brought the glove back at the level's start. The ring-out was counted at the death.
+        f.wasDying = false
+        if f.inMatch then come_back(f) end
+        return
+      end
+      if f.settle then settle(f) end
+      if f.letGo then
+        let_go(f)
+        return
+      end
+      if f.launch then slide_player(f) end
+      player_input(f)
+      if f.slamUntil > 0 then run_slam(f) end
+      run_ball(f)
+      -- The way the glove faces is the way it last moved by itself.
+      local x, y, z = game.pos(p)
+      if f.lx and not f.launch and t >= f.stunUntil then
+        local dx, dz = x - f.lx, z - f.lz
+        local d2 = dx * dx + dz * dz
+        if d2 > 2.25 and d2 < 900 then
+          local len = sqrt(d2)
+          f.fx, f.fz = dx / len, dz / len
+        end
+      end
+      f.lx, f.lz = x, z
+    end
+    if f.attack then run_attack(f) end
+  end)
+  each_fighter(function(f)
+    if f.inMatch and not f.letGo and not (not is_shadow(f.id) and game.dying(f.id)) then check_ring(f) end
+  end)
+  run_items()
+  -- The end of the match.
+  local left = count_in()
+  if S.stock then
+    if left <= 1 and (count_players() + opt_shadows() > 1 or left == 0) then
+      local w = -1
+      each_fighter(function(f) if f.inMatch then w = f.id end end)
+      end_match(w)
+    end
+  elseif t - S.from >= S.length then
+    time_up()
+  end
+end
+
+function on_death(p)
+  local f = S.fighters[p]
+  if f and f.inMatch and S.phase == "fight" then
+    -- The game killed the glove: a fall that the script did not see, or deep water.
+    f.wasDying = true
+    local st = S.stock
+    f.falls = f.falls + 1
+    local by = f.lastBy and (now() - f.lastAt) <= CREDIT_FRAMES and S.fighters[f.lastBy] or nil
+    if by and by ~= f then
+      by.kos = by.kos + 1
+      say(by, "KO", 30)
+    end
+    say(f, "OUT", 40)
+    f.launch = nil
+    if st then
+      f.stocks = f.stocks - 1
+      if f.stocks <= 0 then leave_match(f) end
+    end
+  end
+end
+
+function on_join(p)
+  S.here[p] = true
+  S.prev[p] = 0
+  if S.phase == "count" or S.phase == "fight" then join_match(p) end
+end
+
+function on_leave(p)
+  S.here[p] = nil
+  S.fighters[p] = nil
+  S.frozen[p], S.grey[p], S.watching[p], S.legend[p] = nil, nil, nil, nil
+  each_fighter(function(f)
+    if f.lastBy == p then f.lastBy = nil end
+    if not is_shadow(f.id) and S.watching[f.id] == p then set_watch(f.id, first_in(f.id)) end
+  end)
+end
+
+function on_start()
+  game.lock_exit(true)
+  game.checkpoints(false)
+  game.ball_forms(1)
+  for k = game.enemy_count() - 1, 0, -1 do game.remove_enemy(k) end
+end
+
+---------------------------------------------------------------------------------------------------------------------
+-- The screen
+
+local function clock(frames)
+  local s = (frames + 19) // 20
+  return (s // 60) .. ":" .. string.format("%02d", s % 60)
+end
+
+-- White at 0, yellow at 60, red at 150 and over.
+local function damage_color(d)
+  if d < 60 then
+    local b = 255 - math.floor(d * 255 / 60)
+    return 0xFFFF00 + b
+  end
+  local g = 255 - math.floor(math.min(d - 60, 90) * 215 / 90)
+  return 0xFF0000 + g * 256
+end
+
+local function fighter_line(f)
+  local name = is_shadow(f.id) and ("SHADOW " .. (f.id - 15)) or ("{" .. f.id .. "}")
+  local text = name .. "  " .. math.floor(f.dmg)
+  if S.stock then
+    text = text .. "  " .. (f.inMatch and ("*" .. f.stocks) or "-")
+  else
+    local sc = score(f)
+    text = text .. "  " .. (sc > 0 and "+" or "") .. sc
+  end
+  return text
+end
+
+local function draw()
+  local t = now()
+  game.hud_clear()
+  local head = ""
+  if S.phase == "fight" or S.phase == "count" then
+    if S.sudden then
+      head = "SUDDEN DEATH"
+    elseif S.stock then
+      head = "STOCK"
+    else
+      head = "TIME " .. clock(S.phase == "fight" and math.max(S.length - (t - S.from), 0) or S.length)
+    end
+  elseif S.phase == "end" then
+    if S.winner and S.winner >= 16 then
+      head = "WINNER SHADOW " .. (S.winner - 15)
+    elseif S.winner and S.winner >= 0 then
+      head = "WINNER {" .. S.winner .. "}"
+    else
+      head = "DRAW"
+    end
+  end
+  game.board(1, head)
+  local line = 2
+  for id = 0, 18 do
+    local f = S.fighters[id]
+    if f and line <= 8 and S.phase ~= "wait" then
+      game.board(line, fighter_line(f))
+      line = line + 1
+    end
+  end
+  for n = line, 8 do game.board(n, "") end
+
+  -- The middle of the screen: the countdown and the match's end.
+  local big
+  if S.phase == "count" then
+    big = "" .. (3 - (t - S.from) // 20)
+  elseif S.phase == "fight" and t - S.from < 20 then
+    big = "GO!"
+  elseif S.phase == "fight" and S.sudden and t - S.from < 20 then
+    big = "SUDDEN DEATH"
+  elseif S.phase == "end" and t - S.from < 50 then
+    big = "FINISH!"
+  end
+  if big then game.hud_text(-1, 160, 96, big, 0xFFFFFF, 3) end
+
+  for p = 0, 15 do
+    local f = S.fighters[p]
+    if f and S.here[p] and S.phase ~= "wait" then
+      if f.inMatch then
+        game.hud_text(p, 160, 212, "" .. math.floor(f.dmg), damage_color(f.dmg), 3)
+        if f.charging then
+          local c = math.min((t - f.bDown - JAB_FRAMES) / CHARGE_FRAMES, 1)
+          game.hud_box(p, 160, 229, 8 + math.floor(c * 56), 4, c >= 1 and 0xFF3030 or 0xFFD040, 230)
+        elseif f.guard < GUARD_FULL then
+          game.hud_box(p, 160, 229, math.max(math.floor(f.guard * 64 / GUARD_FULL), 1), 4, 0x60A0FF, 230)
+        end
+      end
+      if f.msg and t < f.msgUntil then
+        game.hud_text(p, 160, 130, f.msg, 0xFFFFFF, 2)
+      elseif f.inMatch and t < f.safeUntil and S.phase == "fight" then
+        game.hud_text(p, 160, 130, "SAFE", 0x80FF80, 1)
+      end
+    end
+  end
+end
+
+local function controls()
+  game.legend(1, "[B] HIT")
+  game.legend(2, "HOLD [B] SMASH")
+  game.legend(3, "[Z] SPIN")
+  game.legend(4, "[A] [Z] SLAM")
+  game.legend(5, "[R] GUARD")
+  game.legend(6, "BALL  HOLD [B]")
+end
+controls()
+
+-- What the game is told about each player in this frame: who stands still, who is gray, who sees the legend.
+local function apply_states()
+  local t = now()
+  for p = 0, 15 do
+    if S.here[p] then
+      local f = S.fighters[p]
+      local still = S.phase == "count" or S.phase == "end"
+      local grey = false
+      if f and S.phase == "fight" then
+        if f.inMatch then
+          still = t < f.stunUntil or f.launch ~= nil or f.pending ~= nil or f.charging or f.guarding
+          grey = f.guarding
+        else
+          grey = true
+        end
+      end
+      set_grey(p, grey)
+      -- A gray glove takes no input by the game's own rule.
+      set_freeze(p, still and not grey)
+      local show = S.phase == "count" or (game.buttons(p) or 0) & L ~= 0
+      if S.legend[p] ~= show then
+        S.legend[p] = show
+        game.legend_show(p, show)
+      end
+    end
+  end
+end
 
 function on_frame()
+  local t = now()
+  if S.phase == "wait" then
+    if t >= 80 and count_players() > 0 and not S.gone then start_match() end
+  elseif S.phase == "count" then
+    for p = 0, 15 do
+      local f = S.fighters[p]
+      if f and S.here[p] then
+        if f.settle then settle(f) end
+        if f.letGo then let_go(f) end
+      end
+    end
+    if t - S.from >= COUNT_FRAMES then
+      S.phase = "fight"
+      S.from = t
+    end
+  elseif S.phase == "fight" then
+    run_fight()
+  elseif S.phase == "end" then
+    if t - S.from >= END_FRAMES then
+      local level = next_stage()
+      if level and level ~= game.level() then
+        -- The host takes the request once. Ask in each frame until the players move.
+        S.gone = true
+        game.pod_next(level)
+      else
+        S.phase = "wait"
+      end
+    end
+  end
+  apply_states()
+  draw()
 end
