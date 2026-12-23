@@ -60,12 +60,12 @@ local function optArena() return game.option(5, "ARENA", 0, 0, 3, 1, "ALL|RING|I
 local function optHearts() return game.option(6, "HEARTS", 0, 0, 2) end
 local function optCpu() return game.option(7, "CPU", 0, 0, 3) end
 
--- A round is won by a slot: a player's number, a team (0 or 1), or 16 to 18 for a computer glove.
+-- A round is won by a slot: a player's number, a team (0 or 1), or 16 for the computer gloves, who are one side.
 -- The session's values: 0 the rounds played, 1 to 4 the wins (a byte for each player or team), 5 the arenas
--- played, 6 the last round's winner plus 1 (100 for a draw), 7 the computer gloves' wins (a byte each).
+-- played, 6 the last round's winner plus 1 (100 for a draw), 7 the computer gloves' wins.
 local CPU = 16
 local function winKey(slot)
-  if slot >= CPU then return 7, 8 * (slot - CPU) end
+  if slot >= CPU then return 7, 0 end
   return 1 + slot // 4, 8 * (slot % 4)
 end
 local function wins(slot)
@@ -130,7 +130,7 @@ local function standings(first)
     for p = 0, 15 do
       if game.has_player(p) then parts[#parts + 1] = "{" .. p .. "} " .. wins(p) end
     end
-    for k = 1, cpuCount() do parts[#parts + 1] = "CPU " .. k .. " " .. wins(CPU + k - 1) end
+    if cpuCount() > 0 then parts[#parts + 1] = "CPU " .. wins(CPU) end
   end
   local line = first
   local per = #parts > 6 and 3 or 1
@@ -144,7 +144,7 @@ local function standings(first)
 end
 
 local function champion()
-  local n = optTeams() and 1 or CPU + 2
+  local n = optTeams() and 1 or CPU
   for s = 0, n do
     if wins(s) >= optWins() then return s end
   end
@@ -153,7 +153,7 @@ end
 
 local function slotName(s)
   if optTeams() then return s == 0 and "RED" or "BLUE" end
-  if s >= CPU then return "CPU " .. (s - CPU + 1) end
+  if s >= CPU then return "CPU" end
   return "{" .. s .. "}"
 end
 
@@ -225,6 +225,7 @@ local nextRain = 0
 local shaking = false
 local flashing = false
 local roundWinner = nil
+local roundNumber = 1
 local inArena = arena ~= nil
 
 -- The test's counts (tests/drive.lua reads them). Nothing in the game reads them.
@@ -516,7 +517,7 @@ local function playerFrame(p, pl)
 
   local held = pl.held
   if held then
-    held.x, held.y, held.z = x, y + 34 + 4 * held.pumps, z
+    held.x, held.y, held.z = x, y + 24 + 3 * held.pumps, z
     if pressed & R ~= 0 and held.pumps < 3 then
       held.pumps = held.pumps + 1
       fitModel(held)
@@ -610,7 +611,7 @@ local function ghostFrame(p, pl)
 end
 
 -- ---- A computer glove: one of the game's hunters. It chases the nearest player by itself. The script lays its
--- bombs: one when a player is near, then it stands for a moment. Its own blast does not hurt it.
+-- bombs: one when a player is near, then it stands for a moment. No computer glove's blast hurts a computer glove.
 local function cpuFrame(k, c)
   local x, y, z = game.hunter_pos(k)
   if x == nil then return end
@@ -753,7 +754,7 @@ local function blastFrame(blast)
     end
   end
   for k, c in pairs(C) do
-    if c.alive and blast.owner ~= CPU + k then
+    if c.alive and blast.owner < CPU then
       local x, y, z = game.hunter_pos(k)
       if x and (x - blast.x) ^ 2 + (y + 8 - blast.y) ^ 2 + (z - blast.z) ^ 2 < r2 then
         c.alive = false
@@ -802,7 +803,8 @@ local function draw()
   else
     clock = "SUDDEN DEATH"
   end
-  game.board(1, "ROUND " .. (game.session(0) + 1) .. "  " .. clock)
+  if phase ~= "over" then roundNumber = game.session(0) + 1 end
+  game.board(1, "ROUND " .. roundNumber .. "  " .. clock)
   standings(2)
   game.hud_clear()
   game.hud_box(-1, 160, 222, 150, 22, 0x101828, 170)
@@ -978,10 +980,13 @@ local function arenaFrame()
         count = count + 1
       end
     end
-    for k, c in pairs(C) do
-      totalCount = totalCount + 1
-      if c.alive then
-        slots[CPU + k] = true
+    for _, c in pairs(C) do
+      if not total[CPU] then
+        total[CPU] = true
+        totalCount = totalCount + 1
+      end
+      if c.alive and not slots[CPU] then
+        slots[CPU] = true
         count = count + 1
       end
     end
@@ -989,7 +994,7 @@ local function arenaFrame()
       phase = "over"
       overAt = f
       roundWinner = nil
-      for s = 0, CPU + 2 do
+      for s = 0, CPU do
         if slots[s] then roundWinner = s end
       end
       game.add_session(0, 1)
