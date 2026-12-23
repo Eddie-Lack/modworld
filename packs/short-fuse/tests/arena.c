@@ -1,4 +1,15 @@
-/* A probe: runs one script in one level with a few players and prints the script's global texts out1..outN. */
+/* Runs the pack's script in one arena with a few players over a lossy network, as the game's own tests do.
+
+   arena ROM SCRIPT DRIVER LEVEL PLAYERS FRAMES
+
+   DRIVER is a Lua file that is added to the end of the script's text, so it sees the script's own variables. It
+   moves the gloves with the script calls and checks what the script did. It puts its lines in the globals out1 to
+   outN and counts failed checks in the global fails. Its comment lines give the controllers and the options:
+
+       -- input PLAYER FROM TO BUTTONS    the buttons (hex) that the player holds from frame FROM to frame TO
+       -- option N VALUE                  the host's option N
+
+   The program fails when a check failed, the script stopped, a game went out of step or a hash did not match. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -77,13 +88,68 @@ static void deliver(void) {
     }
     count = kept;
 }
+#define MAX_INPUTS 256
+static struct {
+    int p;
+    uint32_t from, to;
+    unsigned buttons;
+} inputs[MAX_INPUTS];
+static int inputCount;
+static int options[16], optionSet[16];
+
 static rb_input controller(int p, uint32_t f) {
     rb_input in;
+    int i;
     memset(&in, 0, sizeof in);
     in.present = 1;
-    in.x = (int8_t)((f / 13) % 2 ? 3 : -3);
-    (void)p;
+    for (i = 0; i < inputCount; i++)
+        if (inputs[i].p == p && f >= inputs[i].from && f <= inputs[i].to)
+            in.buttons |= (uint16_t)inputs[i].buttons;
     return in;
+}
+
+/* Reads a whole file. The caller frees it. */
+static char *read_file(const char *path, long *size) {
+    FILE *f = fopen(path, "rb");
+    char *data;
+    long n;
+    if (!f)
+        return NULL;
+    fseek(f, 0, SEEK_END);
+    n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    data = malloc((size_t)n + 1);
+    if (fread(data, 1, (size_t)n, f) != (size_t)n) {
+        fclose(f);
+        free(data);
+        return NULL;
+    }
+    fclose(f);
+    data[n] = 0;
+    *size = n;
+    return data;
+}
+
+/* The driver's comment lines that give inputs and options. */
+static void read_lines(const char *text) {
+    const char *at = text;
+    while (at && *at) {
+        int p, n, v;
+        unsigned from, to, b;
+        if (sscanf(at, "-- input %d %u %u %x", &p, &from, &to, &b) == 4 && inputCount < MAX_INPUTS) {
+            inputs[inputCount].p = p;
+            inputs[inputCount].from = from;
+            inputs[inputCount].to = to;
+            inputs[inputCount].buttons = b;
+            inputCount++;
+        } else if (sscanf(at, "-- option %d %d", &n, &v) == 2 && n >= 0 && n < 16) {
+            options[n] = v;
+            optionSet[n] = 1;
+        }
+        at = strchr(at, '\n');
+        if (at)
+            at++;
+    }
 }
 
 int main(int argc, char **argv) {
@@ -95,18 +161,21 @@ int main(int argc, char **argv) {
     unsigned long romSize = 0;
     const uint8_t *rom;
     uint8_t *with;
-    FILE *f;
-    long n;
-    int p, i, level, frames, players, k;
+    char *script, *driver, *text;
+    long n, scriptSize, driverSize;
+    int p, i, level, frames, players, k, fails, active;
+    unsigned desyncs = 0;
     g64_boss_free arenas;
     size_t end, at;
-    if (argc < 6) {
-        printf("usage: probe ROM SCRIPT LEVEL PLAYERS FRAMES\n");
+    if (argc < 7) {
+        printf("usage: arena ROM SCRIPT DRIVER LEVEL PLAYERS FRAMES\n");
         return 1;
     }
-    level = atoi(argv[3]);
-    players = atoi(argv[4]);
-    frames = atoi(argv[5]);
+    level = atoi(argv[4]);
+    players = atoi(argv[5]);
+    frames = atoi(argv[6]);
+    if (players < 1 || players > PLAYERS)
+        return 1;
     engine_default_options(&opt);
     e = engine_create(argv[1], &opt, err, sizeof err);
     if (!e) {
@@ -116,14 +185,18 @@ int main(int argc, char **argv) {
     boot = malloc(engine_state_size(e));
     engine_save(e, boot);
     rom = engine_rom(e, &romSize);
-    f = fopen(argv[2], "rb");
-    if (!f) {
-        printf("no script\n");
+    script = read_file(argv[2], &scriptSize);
+    driver = read_file(argv[3], &driverSize);
+    if (!script || !driver) {
+        printf("FAIL: no script or no driver\n");
         return 1;
     }
-    fseek(f, 0, SEEK_END);
-    n = ftell(f);
-    fseek(f, 0, SEEK_SET);
+    read_lines(driver);
+    n = scriptSize + 1 + driverSize;
+    text = malloc((size_t)n);
+    memcpy(text, script, (size_t)scriptSize);
+    text[scriptSize] = '\n';
+    memcpy(text + scriptSize + 1, driver, (size_t)driverSize);
     end = romSize + (size_t)n;
     at = (end + 7) & ~(size_t)7;
     memset(&arenas, 0, sizeof arenas);
@@ -133,9 +206,7 @@ int main(int argc, char **argv) {
     }
     with = calloc(1, at + arenas.dataSize);
     memcpy(with, rom, romSize);
-    if (fread(with + romSize, 1, (size_t)n, f) != (size_t)n)
-        return 1;
-    fclose(f);
+    memcpy(with + romSize, text, (size_t)n);
     g64_instances_boss_free(-1, 0, 0);
     for (p = 0; p < arenas.count; p++)
         g64_instances_boss_free(arenas.level[p], (unsigned)(at + arenas.at[p]), (unsigned)arenas.size[p]);
@@ -146,6 +217,9 @@ int main(int argc, char **argv) {
     g64_instances_canvas(0, SEED);
     memset(none, 0, sizeof none);
     host = g64_ihost_new_with(e, boot, players, (1u << players) - 1, none, level, DEADLINE, host_send, NULL);
+    for (i = 0; i < 16; i++)
+        if (optionSet[i])
+            g64_ihost_set_option(host, i, options[i]);
     for (p = 0; p < players; p++) {
         ids[p] = p;
         player[p] = g64_iclient_new_with(e, boot, players, (1u << players) - 1, none, p, level, WINDOW, DEADLINE,
@@ -160,18 +234,22 @@ int main(int argc, char **argv) {
         now++;
     }
     rb_engine_game_enter(g64_iclient_game(player[0]));
-    printf("level %d active %d stops? shown0=[%s]\n", G64Level(), G64LuaActive(), G64LuaShown(0));
+    active = G64LuaActive();
     k = (int)G64LuaGlobal("outN");
     for (i = 1; i <= k; i++) {
         snprintf(name, sizeof name, "out%d", i);
         printf("%s\n", G64LuaGlobalText(name));
     }
-    {
-        unsigned desyncs = 0;
-        for (p = 0; p < players; p++)
-            desyncs += g64_iclient_desyncs(player[p]);
-        printf("desyncs %u, hash matches %u, mismatches %u\n", desyncs, g64_ihost_hash_matches(host),
-               g64_ihost_hash_mismatches(host));
+    fails = (int)G64LuaGlobal("fails");
+    for (p = 0; p < players; p++)
+        desyncs += g64_iclient_desyncs(player[p]);
+    printf("script %s, failed checks %d, desyncs %u, hash matches %u, mismatches %u\n", active ? "runs" : "STOPPED",
+           fails, desyncs, g64_ihost_hash_matches(host), g64_ihost_hash_mismatches(host));
+    if (!active || fails != 0 || desyncs != 0 || g64_ihost_hash_mismatches(host) != 0 ||
+        g64_ihost_hash_matches(host) == 0) {
+        printf("FAIL\n");
+        return 1;
     }
+    printf("ok\n");
     return 0;
 }

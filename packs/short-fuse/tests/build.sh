@@ -3,7 +3,7 @@
 # NAME.c is in this folder. The program goes to build/short-fuse/NAME. Run tools/game.sh first.
 set -e
 cd "$(dirname "$0")/../../.."
-name=${1:-probe}
+name=${1:-arena}
 G=game/g64coopdx
 [ -f $G/weemitt/bruteforce/build/linux64/libglover.a ] || make -s -C $G/weemitt/bruteforce -j"$(nproc)" BITS=64
 mkdir -p build/short-fuse
