@@ -321,21 +321,22 @@ local function board()
   end
 end
 
--- The large texts and the search results. They are few: the screens hold 32 items together.
+-- The large texts and the search results. They are few: the screens hold 32 items together. They sit below the
+-- rows of game.show.
 local function hud()
   hudDirty = false
   game.hud_clear()
   for p = 0, 15 do
     local b = banners[p]
     if b and here[p] then
-      game.hud_text(p, 160, 70, b[1], b[2], 2)
+      game.hud_text(p, 160, 96, b[1], b[2], 2)
     end
   end
   for p = 0, 15 do
     local c = cards[p]
     if c and here[p] then
       for i = 1, #c[1] do
-        game.hud_text(p, 160, 92 + 12 * i, c[1][i], c[2], 1)
+        game.hud_text(p, 160, 138 + 12 * i, c[1][i], c[2], 1)
       end
     end
   end
