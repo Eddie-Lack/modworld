@@ -1128,7 +1128,7 @@ local function controls()
   game.legend(3, "[Z] SPIN")
   game.legend(4, "[A] [Z] SLAM")
   game.legend(5, "[R] GUARD")
-  game.legend(6, "BALL  HOLD [B]")
+  game.legend(6, "BALL  [B] [A]")
 end
 controls()
 
