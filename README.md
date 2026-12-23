@@ -16,7 +16,7 @@ The file `GAME` names the game's version that the mods are made for.
 
 ## Make a mod
 
-[docs/making-a-mod.md](docs/making-a-mod.md) says how. Agents read [ROBOTS.md](ROBOTS.md) first.
+Agents read [ROBOTS.md](ROBOTS.md) first.
 
 ## License
 

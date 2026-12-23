@@ -2,8 +2,7 @@
 
 modworld holds mods for g64coopdx, the online co-op version of Glover (N64, USA, NGVE) on PC. A mod is a pack: a
 folder that the game reads from its `packs` folder. The game's own code lives in
-[Glovebox-360](https://github.com/Eddie-Lack/Glovebox-360), in `g64coopdx/`. Read this file, then
-[docs/making-a-mod.md](docs/making-a-mod.md).
+[Glovebox-360](https://github.com/Eddie-Lack/Glovebox-360), in `g64coopdx/`. Read this file first.
 
 | Folder or file | What it is |
 | --- | --- |
@@ -11,7 +10,6 @@ folder that the game reads from its `packs` folder. The game's own code lives in
 | `template/` | A pack to copy for a new mod |
 | `GAME` | The game's version and commit that the mods are made for |
 | `tools/` | `game.sh` fetches and builds the game, `check.sh` checks every pack, `run.sh` hosts a game with one pack |
-| `docs/` | How to make a mod here |
 | `game/` | The game's checkout, made by `tools/game.sh`. It is not committed |
 
 ## Rules
@@ -40,11 +38,34 @@ folder that the game reads from its `packs` folder. The game's own code lives in
 - **Never commit a secret.**
 - **UI text:** labels and icons only. No tooltips, no hint lines and no advice in messages. List every new string
   in the pull request.
-- Write all prose (docs, comments, commits, pull requests) in plain language (ISO 24495-1): short sentences, one
-  idea each, terms defined on first use. American English. No em dashes. No AI model names.
-- Do not end sentences with a purpose clause that explains why the preceding detail matters. State the fact and
-  stop.
-- No `Co-Authored-By` lines and no session links in commits, pull requests or files.
+
+## Writing
+
+These rules apply to documentation, code comments, commit and pull request messages, and replies to the owner. They
+also apply to subagents. Instructions to a subagent must not conflict with them, unless the owner says otherwise.
+
+- No instructional prose.
+- Write precisely in clear, complete sentences. Keep text concise and proportional to the task.
+- Don't add eyebrow headers or kickers.
+- Write for the end user, not for a reviewer.
+- Stay focused. Avoid filler, repetition, over-the-top detail and tangents nobody asked for. Once a fact is stated,
+  don't restate it for effect. Don't editorialize. Don't note whether something is local-only unless asked.
+- Use ISO 24495-1:2023 plain language over dense technical jargon: short sentences, one idea per sentence, terms
+  defined on first use. American English.
+- When reporting your own mistake, give the cause and the fix in one sentence each. No apology, no framing, no
+  post-mortem.
+- No em dashes. No cataphoric teasers such as "Here's the thing" or "But there's a catch".
+- Don't end a sentence with a purpose clause that explains why the preceding detail matters, such as "so that X
+  instead of Y". No trailing elaboration. State the fact and stop.
+- Write the way people speak when helping a friend. When a button, setting or step has no effect, use a negative
+  contraction with an any- word ("doesn't change anything"), not an affirmative verb with a no- word ("changes
+  nothing").
+- No AI model names.
+- No links to an AI session in commits, descriptions, comments or files.
+- No `Co-Authored-By` lines in commits or pull requests.
+- A Thanks section doesn't list projects that are also by the owner.
+- Don't write UI strings unless absolutely necessary.
+- Don't add hints to the UI.
 
 ## Everyday work
 
