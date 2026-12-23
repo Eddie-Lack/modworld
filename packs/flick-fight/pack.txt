@@ -1,0 +1,7 @@
+format=1
+name=Flick Fight
+start=13
+bosses=off
+author=Eddie-Lack
+version=0.1.0
+description=A first-person match of gloves against gloves, with five scenarios.
