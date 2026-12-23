@@ -341,8 +341,9 @@ static int until(int phase, int limit) {
 /* ---- The controllers of the minigames that are played with buttons */
 
 /* How each player plays: FLAG CALL and ECHO take skill[p] right answers, then a wrong one (0: no answer at all).
-   LAVA SKIP takes skill[p] jumps. TUG and LONG SHOT press A every mash[p] frames (0: never). */
-static int skill[MAX_PLAYERS], mash[MAX_PLAYERS];
+   LAVA SKIP takes skill[p] jumps. TUG and LONG SHOT press A every mash[p] frames (0: never). LONG SHOT stops at
+   cap[p] presses (0: no stop). */
+static int skill[MAX_PLAYERS], mash[MAX_PLAYERS], cap[MAX_PLAYERS];
 static int answered[MAX_PLAYERS], jumped[MAX_PLAYERS], jumps[MAX_PLAYERS], lastGame, lastRound;
 /* The frames before the lava's sweep at which a controller presses A. */
 #define JUMP_LEAD 7
@@ -387,7 +388,8 @@ static void buttons(void) {
                 press[p] = num("tLen") <= skill[p] ? keys[next] : keys[next % 3 + 1];
             }
         } else if (game == 11 || game == 12) {
-            if (mash[p] > 0 && f % (uint32_t)mash[p] == 0)
+            snprintf(name, sizeof name, "tN%d", p);
+            if (mash[p] > 0 && f % (uint32_t)mash[p] == 0 && !(game == 12 && cap[p] > 0 && num(name) >= cap[p]))
                 press[p] = A;
         }
     }
@@ -489,7 +491,9 @@ static void ties(Engine *e, const void *boot) {
         int frames, win;
         for (p = 0; p < 3; p++) {
             skill[p] = r == 6 ? 99 : 0;
-            mash[p] = r == 4 ? (p == 2 ? 4 : 2) : 0;
+            /* LONG SHOT: players 0 and 1 press 10 times each, player 2 presses 5 times. */
+            mash[p] = r == 4 ? 8 : 0;
+            cap[p] = r == 4 ? (p == 2 ? 5 : 10) : 0;
         }
         until(PLAY, 2000);
         frames = until(RESULT, 4000);
@@ -500,6 +504,7 @@ static void ties(Engine *e, const void *boot) {
                  what[r], frames, win, info(), points());
         check(frames >= 0 && win == want[r] && strcmp(info(), line[r]) == 0, text);
     }
+    memset(cap, 0, sizeof cap);
     r = until(FINAL, 400);
     run(2);
     first();
