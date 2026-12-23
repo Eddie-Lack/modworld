@@ -53,6 +53,7 @@ local RESPAWN_FRAMES = 30         -- the least time a knocked out glove stays aw
 local OPENING_FRAMES = 60         -- the level's opening holds a new glove at the start for about this long
 local SAFE_FRAMES = 50            -- a glove that came back can't be hit for this long, or until it attacks
 local CREDIT_FRAMES = 100         -- a fall after a hit is the hitter's KO for this long
+local BAD_SPAWN_FRAMES = 60       -- a glove that dies by itself this soon after it came back had a bad spawn point
 local ARMOR_MAX = 100
 local KEEPER_POINT = 12 * 20      -- GARIB KEEPER: a point of the option LENGTH is this long with the garib
 local TOKEN_REST = 30 * 20        -- a garib or crystal left on the ground goes home after this long
@@ -115,7 +116,7 @@ local LOOKS = {
 local AIM_CONE = { [0] = 20, 35, 55 }
 local AIM_REST_MORE = 30          -- a glove at rest gets up to this much more
 local AIM_REST_FRAMES = 40
-local LOOK_CONE = 10              -- the half angle with a call that reads the look
+local LOOK_CONE = { [0] = 6, 10, 16 }  -- the half angle with a call that reads the look
 
 -- The arena's scan: a grid of ground heights around the first glove.
 local CELL = 45
@@ -204,6 +205,7 @@ local function strip(s)
   s.loadUntil = 0
   s.ar = 0
   s.hp = max_hp()
+  s.kit = nil
 end
 
 local function say(p, text, frames)
@@ -262,8 +264,11 @@ local function near_height(a, b, most)
 end
 
 -- The cells a glove can walk to from the middle, then the points: each new point is the flat cell farthest from
--- the points before it.
-local function pick_points()
+-- the points before it. The work is spread over frames: a frame's call may only run so long.
+local pick = { stage = 0 }
+
+-- Stage 0: the cells joined to the middle.
+local function pick_joined()
   local queue, head = { { 0, 0 } }, 1
   joined[cell_key(0, 0)] = true
   if not ground[cell_key(0, 0)] then ground[cell_key(0, 0)] = originY end
@@ -283,9 +288,16 @@ local function pick_points()
       end
     end
   end
-  -- A cell with all its eight neighbors joined and level with it is flat.
-  local flat = {}
-  for n = 1, #queue do
+  pick.queue, pick.flat, pick.at = queue, {}, 1
+end
+
+-- Stage 1: the flat cells, 400 cells a frame. A cell with all its eight neighbors joined and level with it is
+-- flat.
+local function pick_flat()
+  local queue, flat = pick.queue, pick.flat
+  local last = pick.at + 399
+  if last > #queue then last = #queue end
+  for n = pick.at, last do
     local i, j = queue[n][1], queue[n][2]
     local g = ground[cell_key(i, j)]
     local ok = i > -HALF and i < HALF and j > -HALF and j < HALF
@@ -299,27 +311,39 @@ local function pick_points()
     end
     if ok then flat[#flat + 1] = { originX + i * CELL, g, originZ + j * CELL } end
   end
+  pick.at = last + 1
+  if pick.at <= #queue then return false end
   if #flat < POINTS then
     for n = 1, #queue do
       local i, j = queue[n][1], queue[n][2]
       flat[#flat + 1] = { originX + i * CELL, ground[cell_key(i, j)], originZ + j * CELL }
     end
   end
-  local points, far = { { originX, ground[cell_key(0, 0)], originZ } }, {}
-  for n = 1, #flat do far[n] = 1e12 end
-  while #points < POINTS do
-    local newest = points[#points]
-    local best, bestFar = nil, -1
-    for n = 1, #flat do
-      local dx, dz = flat[n][1] - newest[1], flat[n][3] - newest[3]
-      local d = dx * dx + dz * dz
-      if d < far[n] then far[n] = d end
-      if far[n] > bestFar then best, bestFar = n, far[n] end
-    end
-    if not best or bestFar < CELL * CELL then break end
-    points[#points + 1] = flat[best]
+  pick.points, pick.far = { { originX, ground[cell_key(0, 0)], originZ } }, {}
+  for n = 1, #flat do pick.far[n] = 1e12 end
+  return true
+end
+
+-- Stage 2: one point a frame. True when there are no more.
+local function pick_point()
+  local flat, points, far = pick.flat, pick.points, pick.far
+  if #points >= POINTS then return true end
+  local newest = points[#points]
+  local best, bestFar = nil, -1
+  for n = 1, #flat do
+    local dx, dz = flat[n][1] - newest[1], flat[n][3] - newest[3]
+    local d = dx * dx + dz * dz
+    if d < far[n] then far[n] = d end
+    if far[n] > bestFar then best, bestFar = n, far[n] end
   end
-  -- The points go to the spawns and the pads in turn, so that both are spread over the arena.
+  if not best or bestFar < CELL * CELL then return true end
+  points[#points + 1] = flat[best]
+  return false
+end
+
+-- Stage 3: the points go to the spawns and the pads in turn, so that both are spread over the arena.
+local function pick_done()
+  local points = pick.points
   for n = 1, #points do
     if n % 2 == 1 or #points < 4 then
       spawns[#spawns + 1] = points[n]
@@ -333,8 +357,23 @@ local function pick_points()
   else
     home = { x = originX, y = ground[cell_key(0, 0)], z = originZ }
   end
-  game.log("flick-fight: level " .. game.level() .. ", " .. #queue .. " cells, " .. #spawns .. " spawns, " ..
+  game.log("flick-fight: level " .. game.level() .. ", " .. #pick.queue .. " cells, " .. #spawns .. " spawns, " ..
            #pads .. " pads")
+  pick, ground, joined = nil, {}, {}
+end
+
+-- One frame of the work. True when the points are set.
+local function pick_points()
+  if pick.stage == 0 then
+    pick_joined()
+    pick.stage = 1
+  elseif pick.stage == 1 then
+    if pick_flat() then pick.stage = 2 end
+  elseif pick_point() then
+    pick_done()
+    return true
+  end
+  return false
 end
 
 -- What each pad holds. The second pad has armor, the fourth and the sixth ammo, the others flicks in turn.
@@ -371,13 +410,14 @@ end
 -- ---- Aiming ----
 
 -- The way player p aims: a unit vector in x and z, and the cosine of the half angle a target may be off it.
--- The game has no call that reads where a player looks (docs/gaps.md). With one, the aim is the look. Without it,
--- the aim is the way the glove last traveled, and the angle is wider.
+-- With a game that has game.look, the aim is where the player looks. An older game has no such call
+-- (docs/gaps.md), and a player in the GLOVE CAM view has no look: the aim is then the way the glove last
+-- traveled, and the angle is wider.
 local function aim_of(p)
   local s = S[p]
   if game.look then
     local yaw = game.look(p)
-    if yaw then return sin(yaw), cos(yaw), cos(LOOK_CONE * PI / 180) end
+    if yaw then return sin(yaw), cos(yaw), cos(LOOK_CONE[rules and rules.aim or 1] * PI / 180) end
   end
   local cone = AIM_CONE[rules and rules.aim or 1]
   local rest = s.still
@@ -599,14 +639,15 @@ local function clear_mines()
   mines = {}
 end
 
--- A glove's slap hits the foe in front of it. A glove with the garib can't attack.
-function on_action(p, name)
-  if name ~= "slap" and name ~= "air_slap" then return end
-  if phase ~= "play" or not here[p] or S[p].state ~= "alive" then return end
+-- A glove's slap hits the foe in front of it. A glove with the garib can't attack. The script reads B itself: the
+-- game tells of a slap only when the glove slaps its ball.
+local SLAP_WAIT = 12
+local function slap(p)
   if token and token.what == "garib" and token.holder == p then return end
   local hx, hz = aim_of(p)
   local q = target_of(p, SLAP_REACH, 0.2, hx, hz, false)
   S[p].safeUntil = 0
+  S[p].nextSlap = game.frame() + SLAP_WAIT
   if q then
     local px, py, pz = game.pos(p)
     local qx, qy, qz = game.pos(q)
@@ -624,6 +665,8 @@ function on_death(p)
   if s.state ~= "alive" then return end
   local by = nil
   if s.hitBy and game.frame() - s.hitAt <= CREDIT_FRAMES then by = s.hitBy end
+  -- A glove that dies by itself right after it came back stood on ground that kills.
+  if not by and s.cameAt and s.cameFrom and game.frame() - s.cameAt <= BAD_SPAWN_FRAMES then s.cameFrom.bad = true end
   knocked_out(p, by, true)
 end
 
@@ -632,8 +675,13 @@ end
 -- The spawn point farthest from player p's foes. used marks the points taken in this frame.
 local function spawn_for(p, used)
   local best, bestFar = 1, -1
+  -- A point where a glove died as it came back is bad. It is used only when no other is left.
+  local good = 0
   for n = 1, #spawns do
-    if not (used and used[n]) then
+    if not spawns[n].bad then good = good + 1 end
+  end
+  for n = 1, #spawns do
+    if not (used and used[n]) and (good < 2 or not spawns[n].bad) then
       local far = 1e12
       for q = 0, 15 do
         if here[q] and q ~= p and S[q] and S[q].state == "alive" then
@@ -669,6 +717,7 @@ local function bring_back(p)
   local s = S[p]
   s.state = "alive"
   s.pending = false
+  s.cameFrom, s.cameAt = s.goal, game.frame()
   s.goal = nil
   s.hp = max_hp()
   s.safeUntil = game.frame() + SAFE_FRAMES
@@ -968,9 +1017,18 @@ local function run_player(p)
   s.prev = held
   legendOn[p] = held & 0x0020 ~= 0
   if phase ~= "play" or s.state ~= "alive" or s.pending then return end
+  -- A level too small for pads: a glove has the pads' flicks when it comes into play.
+  if #pads == 0 and not s.kit then
+    s.kit = true
+    local set = PAD_SETS[rules.flicks]
+    for i = 1, #set do give_flick(s, set[i]) end
+    if set[1] then s.flick = set[1] end
+  end
   run_pads(p, x, y, z)
   -- R picks the next flick.
   if pressed & 0x0010 ~= 0 then next_flick(s) end
+  -- B slaps, unless the glove holds its ball: B then throws it.
+  if pressed & 0x4000 ~= 0 and f >= (s.nextSlap or 0) and not game.has_ball(p) then slap(p) end
   local n = s.flick
   local keeper = token and token.what == "garib" and token.holder == p
   if n > 0 and not keeper then
@@ -1271,9 +1329,14 @@ function on_leave(p)
   lineUntil[p] = nil
 end
 
+-- Z is the mode's own button. A game that has the input kind "no_z" keeps Z from the glove, which would
+-- cartwheel with every shot.
+local ownZ = pcall(game.input, "no_z")
+
 function on_frame()
   local f = game.frame()
   game.first_person(opt_view() == 1 and "off" or "steady")
+  if ownZ then game.input("no_z") end
   if phase == "scan" then
     if not originX then
       for p = 0, 15 do
@@ -1281,8 +1344,9 @@ function on_frame()
           originX, originY, originZ = game.pos(p)
         end
       end
-    elseif scan_rows() then
-      pick_points()
+    elseif not scan.done then
+      scan.done = scan_rows()
+    elseif pick_points() then
       phase = "wait"
       phaseFrom = f
     end

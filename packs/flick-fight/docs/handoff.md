@@ -2,39 +2,41 @@
 
 ## Done
 
-- The script: all five scenarios, six flicks, pads, armor, mines, the ball's hit, teams, the board, the HUD, the
-  radar and the legend.
-- Two-player runs in the Windows window program (v0.19.0), level 13, each with 0 desyncs and 0 hash mismatches:
-  SCRAP (hits, KO, score, reload, respawn), COUNTED OUT (out, the match's end, the next match), GARIB KEEPER
-  (take, time, drop, the way home), GLASS GLOVES, and mines.
+- The script: five scenarios, six flicks, pads, armor, mines, the ball's hit, teams, the board, the HUD, the radar
+  and the legend.
+- The aim follows the player's view, with a game that has `game.look` and `game.input("no_z")` (Glovebox-360 pull
+  request 22). On v0.19.0 the script plays with the older aim.
+- `tests/run.sh` plays scripted matches with the real game, on Linux and as a Windows program under Wine. Both
+  print the same. Every case ends with 0 desyncs and 0 hash mismatches.
+
+## Tested by `tests/run.sh`
+
+| Case | What it shows |
+| --- | --- |
+| `aim`, `away`, `still` | A glove hits the foe it looks at while it walks sideways. It hits nothing when it looks away. Z doesn't move it |
+| `travel` | GLOVE CAM sends no look, and the aim is the glove's travel |
+| `teams` | 4 players: a friend takes no hit, and the team gets the point |
+| `crystal`, `glass` | The crystal's shot, and every hit in GLASS GLOVES, knocks out at once |
+| `slap` | B takes 22 points from the foe in front |
+| `counted` | The last life ends the match, the winner is marked, the next match starts |
+| `keeper` | The keeper's time counts, and a knockout drops the garib |
+| `mines` | A mine trips, and its blast hurts the gloves near it |
+| `eight`, `sixteen` | 8 and 16 players shoot each other for a minute |
+| `join` | A player joins during a match and is hit. Another leaves |
+| `level10` and so on | The level's own spawn points and pads, in 8 levels |
+
+A run of the level case in every level from 9 to 41 passed, except level 39, which only leads to level 40, and
+level 40, whose opening lasts longer than the case.
 
 ## Not tested yet
 
-- CRYSTAL SHOT, TEAMS, the slap (`on_action`), the ball's hit, a late join, a player who leaves, `game.watch` for
-  an out player, the keeper's bigger glove.
-- More than 2 players, and the script's work in a frame with 8 or 16.
-- Levels other than 13. The arena scan may pick water or ground that kills.
-- Real play with a controller: how the aim feels, and what Z, R and L do in the game by themselves.
-- `sh tools/check.sh` on Linux, and the ROM check.
+- The ball's hit by a throw on purpose. It did hit in the log of one run.
+- `game.watch` for an out player, and the keeper's bigger glove.
+- The window: the HUD's look, the radar, the legend, and how the aim feels with a controller and with a mouse.
+- Play against the model game for the numbers.
 
 ## Next
 
-1. Run `sh tools/check.sh` with `GLOVER_ROM`.
-2. Test what is listed above. `tests/` has the programs. Turn them into a test that passes or fails.
-3. Decide on the game change for the aim (`gaps.md`, gap 1). It goes to Glovebox-360 in its own pull request.
-4. Tune the numbers against the model game.
-5. Open the pull request. List the strings from `design.md`.
-
-## The tests
-
-`tests/mk.sh` makes a copy of the pack in `tests/t` with some locals made global (`globals.sed`), other option
-defaults (sed expressions), a log, and harness files from `HARNESS`. `tests/run2.sh NAME t LEVEL SECONDS` plays it
-with a host and a joiner on one machine. `tests/show.sh LOG` prints the events. They need `GLOVER_ROM`,
-`GAME_EXE` (the window program) and `PACK_TOOL` (g64pack). They were written for Git Bash on Windows.
-
-    cd tests
-    HARNESS="h_pre.lua h_keeper.lua" ./mk.sh "$(cat globals.sed)" 's/"SCENARIO", 0, 0, 4/"SCENARIO", 2, 0, 4/'
-    ./run2.sh keeper t 13 55 && ./show.sh logs/keeper-h.log
-
-The harness puts both spawn points and the first pad near the level's start, sets a glove's aim at the other,
-and presses Z for it.
+1. Play it in the window, with two machines.
+2. Tune the numbers against the model game.
+3. A flick's shot has no picture of its own (`gaps.md`, gap 3).
