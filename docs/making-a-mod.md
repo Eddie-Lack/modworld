@@ -15,7 +15,7 @@ Copy `template/` to `packs/NAME`. Use a short name in lower case with hyphens, s
 
 | File | What |
 | --- | --- |
-| `pack.txt` | `format=1` and the pack's name. A level pack also names its level. `api=` names the version of the script calls the pack needs: `1` for the calls of v0.19.0. An older game refuses the pack |
+| `pack.txt` | `format=1` and the pack's name. A level pack also names its level. `api=` names the version of the script calls the pack needs: `1` for the calls of v0.19.0, `2` for the calls added in v0.20.0. An older game refuses the pack |
 | `about.txt` | The line the game's `MODS` page shows |
 | `script.lua` | The script, if the mod has one |
 | `level.lev` | The level, if the mod has one. It is made from scratch, never from the ROM's levels |
