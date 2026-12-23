@@ -8,8 +8,9 @@ Glover (USA) ROM.
 
 ## Use a mod
 
-1. Copy the mod's folder from `packs/` into the game's `packs` folder
-2. Start the game. The mod is on the `MODS` page, and on `PACK` in `HOST GAME`
+1. Download [every mod as one ZIP file](https://github.com/Eddie-Lack/modworld/archive/refs/heads/main.zip) and unpack it
+2. Copy the mod's folder from `packs/` into the game's `packs` folder
+3. Start the game. The mod is on the `MODS` page, and on `PACK` in `HOST GAME`
 
 The file `GAME` names the game's version that the mods are made for.
 

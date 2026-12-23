@@ -1,7 +1,7 @@
 # Tower Defense: notes
 
 These notes say how the mod is built, what was found in the game on the way, and which script calls a tower defense
-misses. The game is g64coopdx at the commit in `GAME` (v0.19.0). All names and numbers are this mod's own.
+misses. The game was g64coopdx v0.19.0 when these notes were made. All names and numbers are this mod's own.
 
 ## What it is modeled on
 
@@ -58,9 +58,11 @@ Each was seen in a running game with the ROM.
    come back. The mod shows the count as `BUILDS`.
 3. **A glove that is disguised while its opening still holds its control never walks.** `game.disguise` in the
    first frames of a level leaves the prop without the stick for good. A disguise after frame 110 walks.
+   Fixed in v0.20.0.
 4. **The camera never follows a disguised glove.** In the window program the picture stays where the glove was
    when it turned into a prop. Seen in levels 10 and 38, hosting alone. The test engine has no camera, so no test
    showed it. A mode with players as props is not playable in a wide level.
+   Fixed in v0.20.0.
 5. **`game.place` on a glove that holds its ball** lands between the two places for a frame. The mod places the
    glove for three more frames.
 6. **`game.move_enemy` moves the enemy's home.** The enemy keeps its offset from it. The script reads the enemy's
