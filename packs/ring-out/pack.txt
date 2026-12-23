@@ -1,0 +1,8 @@
+format=1
+name=Ring Out
+start=38
+bosses=off
+author=Eddie-Lack
+version=0.1.0
+description=A platform brawl: damage, launches, ring-outs, items and shadows.
+api=1
