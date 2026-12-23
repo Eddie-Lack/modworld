@@ -9,6 +9,8 @@
        -- input PLAYER FROM TO BUTTONS    the buttons (hex) that the player holds from frame FROM to frame TO
        -- option N VALUE                  the host's option N
 
+   The last lines give a hash of the game's memory. tests/run.sh compares it between Linux and Windows.
+
    The program fails when a check failed, the script stopped, a game went out of step or a hash did not match. */
 #include <math.h>
 #include <stdio.h>
@@ -24,7 +26,8 @@ int G64Level(void);
 int G64LuaActive(void);
 double G64LuaGlobal(const char *name);
 const char *G64LuaGlobalText(const char *name);
-const char *G64LuaShown(int player);
+unsigned int port_hash_ram(void);
+const char *G64LuaStopLine(void);
 
 #define PLAYERS 4
 #define LATENCY 2
@@ -243,9 +246,15 @@ int main(int argc, char **argv) {
     fails = (int)G64LuaGlobal("fails");
     for (p = 0; p < players; p++)
         desyncs += g64_iclient_desyncs(player[p]);
+    /* The game's memory after the last frame: the Linux and the Windows program must print the same. */
+    printf("state %08x\n", port_hash_ram());
+    if (!active)
+        printf("%s\n", G64LuaStopLine());
     printf("script %s, failed checks %d, desyncs %u, hash matches %u, mismatches %u\n", active ? "runs" : "STOPPED",
            fails, desyncs, g64_ihost_hash_matches(host), g64_ihost_hash_mismatches(host));
-    if (!active || fails != 0 || desyncs != 0 || g64_ihost_hash_mismatches(host) != 0 ||
+    if (k <= 0)
+        printf("the driver made no check\n");
+    if (!active || k <= 0 || fails != 0 || desyncs != 0 || g64_ihost_hash_mismatches(host) != 0 ||
         g64_ihost_hash_matches(host) == 0) {
         printf("FAIL\n");
         return 1;

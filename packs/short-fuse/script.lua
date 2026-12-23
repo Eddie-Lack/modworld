@@ -58,11 +58,19 @@ local function optTeams() return game.option(3, "TEAMS", 0, 0, 1, 1, "OFF|ON") =
 local function optItems() return game.option(4, "ITEMS", 2, 0, 3, 1, "OFF|FEW|NORMAL|MANY") end
 local function optArena() return game.option(5, "ARENA", 0, 0, 3, 1, "ALL|RING|ISLAND|TEMPLE") end
 local function optHearts() return game.option(6, "HEARTS", 0, 0, 2) end
+local function optCpu() return game.option(7, "CPU", 0, 0, 3) end
 
+-- A round is won by a slot: a player's number, a team (0 or 1), or 16 to 18 for a computer glove.
 -- The session's values: 0 the rounds played, 1 to 4 the wins (a byte for each player or team), 5 the arenas
--- played, 6 the last round's winner plus 1 (100 for a draw).
+-- played, 6 the last round's winner plus 1 (100 for a draw), 7 the computer gloves' wins (a byte each).
+local CPU = 16
+local function winKey(slot)
+  if slot >= CPU then return 7, 8 * (slot - CPU) end
+  return 1 + slot // 4, 8 * (slot % 4)
+end
 local function wins(slot)
-  return (game.session(1 + slot // 4) >> (8 * (slot % 4))) & 0xFF
+  local k, shift = winKey(slot)
+  return (game.session(k) >> shift) & 0xFF
 end
 
 local level = game.level()
@@ -74,6 +82,12 @@ end
 local function slotOf(p)
   if optTeams() then return p % 2 end
   return p
+end
+
+-- The computer gloves play only without teams.
+local function cpuCount()
+  if optTeams() then return 0 end
+  return optCpu()
 end
 
 local function sqrt(v) return v ^ 0.5 end
@@ -116,6 +130,7 @@ local function standings(first)
     for p = 0, 15 do
       if game.has_player(p) then parts[#parts + 1] = "{" .. p .. "} " .. wins(p) end
     end
+    for k = 1, cpuCount() do parts[#parts + 1] = "CPU " .. k .. " " .. wins(CPU + k - 1) end
   end
   local line = first
   local per = #parts > 6 and 3 or 1
@@ -129,7 +144,7 @@ local function standings(first)
 end
 
 local function champion()
-  local n = optTeams() and 1 or 15
+  local n = optTeams() and 1 or CPU + 2
   for s = 0, n do
     if wins(s) >= optWins() then return s end
   end
@@ -138,6 +153,7 @@ end
 
 local function slotName(s)
   if optTeams() then return s == 0 and "RED" or "BLUE" end
+  if s >= CPU then return "CPU " .. (s - CPU + 1) end
   return "{" .. s .. "}"
 end
 
@@ -170,7 +186,7 @@ local function lobbyFrame()
     if lobbyWait >= 200 and not lobbyReset then
       lobbyReset = true
       game.add_session(0, -game.session(0))
-      for k = 1, 4 do
+      for _, k in ipairs({1, 2, 3, 4, 7}) do
         if game.session(k) ~= 0 then game.add_session(k, -game.session(k)) end
       end
       game.add_session(6, -game.session(6))
@@ -178,7 +194,7 @@ local function lobbyFrame()
     return
   end
   lobbyReset = false
-  if n < 2 then
+  if n + cpuCount() < 2 then
     game.board(8, "PLAYERS " .. n .. "/2")
     if lobbyWait > 60 then lobbyWait = 60 end
   else
@@ -195,6 +211,7 @@ end
 
 -- ================================================================ The arena
 local P = {}            -- the players of this round, by number
+local C = {}            -- the computer gloves of this round, by hunter number: 0 to 2
 local bombs = {}        -- every bomb that is out
 local blasts = {}
 local items = {}        -- the items on the floor
@@ -368,7 +385,7 @@ local function eliminate(p, by)
     dropItem(had[pick], x + 45 * math.cos(a), z + 45 * math.sin(a))
     table.remove(had, pick)
   end
-  pl.watch = by ~= p and by or nil
+  pl.watch = by ~= p and by and by < CPU and by or nil
 end
 
 local function hit(p, by, x, z)
@@ -592,6 +609,34 @@ local function ghostFrame(p, pl)
   end
 end
 
+-- ---- A computer glove: one of the game's hunters. It chases the nearest player by itself. The script lays its
+-- bombs: one when a player is near, then it stands for a moment. Its own blast does not hurt it.
+local function cpuFrame(k, c)
+  local x, y, z = game.hunter_pos(k)
+  if x == nil then return end
+  if c.cool > 0 then c.cool = c.cool - 1 end
+  if c.shove > 0 then c.shove = c.shove - 1 end
+  local touched = game.hunter_touch(k)
+  if touched and P[touched] and P[touched].alive and c.shove == 0 then
+    local px, _, pz = game.pos(touched)
+    local dx, dz = px - x, pz - z
+    local d = sqrt(dx * dx + dz * dz)
+    if d < 1 then dx, dz, d = 1, 0, 1 end
+    game.push(touched, dx / d * 25, 8, dz / d * 25)
+    c.shove = 30
+  end
+  local target = game.hunter_target(k)
+  if target == nil or P[target] == nil or not P[target].alive or c.cool > 0 then return end
+  local px, _, pz = game.pos(target)
+  if (px - x) ^ 2 + (pz - z) ^ 2 < 75 * 75 and out(nil, CPU + k) < 1 then
+    local g = ground(x, y, z)
+    if g and newBomb(CPU + k, x, g + 9, z, REST) then
+      c.cool = 100
+      game.hunter(k, 3, x, y, z, 30)
+    end
+  end
+end
+
 -- ---- One bomb's frame.
 local function bombFrame(b)
   b.age = b.age + 1
@@ -704,6 +749,17 @@ local function blastFrame(blast)
         if not (optTeams() and P[blast.owner] and blast.owner ~= p and slotOf(blast.owner) == slotOf(p)) then
           hit(p, blast.owner, blast.x, blast.z)
         end
+      end
+    end
+  end
+  for k, c in pairs(C) do
+    if c.alive and blast.owner ~= CPU + k then
+      local x, y, z = game.hunter_pos(k)
+      if x and (x - blast.x) ^ 2 + (y + 8 - blast.y) ^ 2 + (z - blast.z) ^ 2 < r2 then
+        c.alive = false
+        game.hunter(k)
+        sf_outs = sf_outs + 1
+        if P[blast.owner] then P[blast.owner].kills = P[blast.owner].kills + 1 end
       end
     end
   end
@@ -831,8 +887,16 @@ local function arenaFrame()
       pl.lx, pl.lz = x, z
     end
     teamLines()
+    for k = 0, cpuCount() - 1 do
+      local x, y, z = startPlace(7 - k)
+      game.hunter(k, 3, x, y, z, 40)
+      C[k] = {alive = true, cool = 60, shove = 0}
+    end
   end
 
+  for k, c in pairs(C) do
+    if c.alive and phase == "play" then cpuFrame(k, c) end
+  end
   for p, pl in pairs(P) do
     if game.has_player(p) then
       if not pl.alive then
@@ -884,7 +948,8 @@ local function arenaFrame()
     if over >= 0 and f >= nextRain then
       nextRain = f + math.max(8, 30 - over // 40)
       local x, z = randomPlace(1)
-      if game.random(2) == 1 then
+      -- After five seconds, every second bomb falls near a player.
+      if game.random(2) == 1 and over >= 100 then
         local alive = {}
         for p, pl in pairs(P) do
           if pl.alive then alive[#alive + 1] = p end
@@ -913,15 +978,25 @@ local function arenaFrame()
         count = count + 1
       end
     end
+    for k, c in pairs(C) do
+      totalCount = totalCount + 1
+      if c.alive then
+        slots[CPU + k] = true
+        count = count + 1
+      end
+    end
     if count == 0 or (count == 1 and totalCount > 1) then
       phase = "over"
       overAt = f
       roundWinner = nil
-      for s = 0, 15 do
+      for s = 0, CPU + 2 do
         if slots[s] then roundWinner = s end
       end
       game.add_session(0, 1)
-      if roundWinner then game.add_session(1 + roundWinner // 4, 1 << (8 * (roundWinner % 4))) end
+      if roundWinner then
+        local k, shift = winKey(roundWinner)
+        game.add_session(k, 1 << shift)
+      end
       game.add_session(6, (roundWinner and roundWinner + 1 or 100) - game.session(6))
     end
   elseif phase == "over" and f >= overAt + 80 then
@@ -1015,5 +1090,8 @@ function on_frame()
     arenaFrame()
   elseif level == LOBBY then
     lobbyFrame()
+  elseif game.frame() > 40 then
+    -- A session that started in another level goes to the lobby.
+    leave(LOBBY)
   end
 end

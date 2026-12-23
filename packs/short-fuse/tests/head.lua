@@ -24,3 +24,5 @@ function drive(before, after)
     if after then after(f) end
   end
 end
+-- A test stays in its level. The move to another level would start the script again there, without the checks.
+leaveStep = function() end

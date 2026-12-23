@@ -33,5 +33,5 @@ end, function(f)
     check(game.session(0) == 1 and wins(0) == 1 and wins(1) == 0 and game.session(6) == 1, "the session has the win")
     check(#freeSmall == SMALLS and #freeBig == BIGS and #freeShard == SHARDS, "every enemy is back in the pool")
   end
-  if f == 290 then check(leaving == LOBBY, "the script asks for the lobby") end
+  if phase == "over" and f == overAt + 81 then check(leaving == LOBBY, "the script asks for the lobby") end
 end)

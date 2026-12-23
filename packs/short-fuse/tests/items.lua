@@ -20,6 +20,7 @@ drive(function(f)
   end
   if f == 160 then put(0, 100, 60) end
   -- A bomb beside the curse burns it. Player 0 has a heart and stays in its blast.
+  if f == 166 then put(1, 150, 80) end
   if f == 168 then put(0, -100, -70) end
   -- Player 0 is cursed by hand and touches player 1.
   if f == 226 then
