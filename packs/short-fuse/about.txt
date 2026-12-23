@@ -1,0 +1,2 @@
+players=2
+Arena battles with timed bombs. Kick them, throw them, and be the last glove standing.
