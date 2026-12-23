@@ -6,17 +6,19 @@ album opens more courses and three items.
 
 The mode plays from the menu to the album. "State" below says what is tested and what is weak.
 
+The mod needs the game's calls `game.camera` and `game.stick`. They are in Glovebox-360's pull request 21, after
+v0.19.0. `GAME` must name a commit that has them.
+
 ## How it plays
 
 - Every level starts with a menu: six courses and the album. A course is one of the game's levels. R and L move the
   choice, and A takes it. An open course shows its record: the best ride's score.
 - A chosen course in another level moves every player there. A chosen course starts a ride. The path follows the
   level's garibs, in the air above them. Each player has a seat on it, one behind the other.
-- On the ride a player is a prop: the other players see an object in the seat.
-- The view is first person. C-left, C-right and the mouse look around. Z turns every player's view to look ahead
-  along the path.
-- A held stick up (or D-pad up) raises the camera: a frame shows. A takes a picture while the camera is up. The
-  picture's subject and score show for a moment.
+- The camera rides on the path and turns with it. The stick turns and tilts it. C-down looks ahead again.
+- Z raises the viewfinder: a frame shows, and the stick turns the camera slower. A takes a picture while the
+  viewfinder is up. The picture's subject and score show for a moment.
+- On the ride a player is a prop under the camera: the other players see an object in the seat.
 - A roll has 24 pictures (the option FILM). The ride lasts 100 seconds (the option RIDE TIME).
 - At the ride's end, a report shows the best picture of each kind: SIZE, POSE, CENTER and SAME KIND. Its last page
   has the ride's score.
@@ -36,58 +38,48 @@ The mode plays from the menu to the album. "State" below says what is tested and
 
 The subject is the creature nearest the frame's middle.
 
-## How the script knows where a player looks
+## The camera
 
-No call reads a player's view. In first person, the view's direction is each machine's own, and the game gets it
-only through the stick: a held stick walks the glove where the view looks. The script puts each glove back on the
-path in every frame. The step a glove took since then is the view's direction. So the camera is up only while the
-stick is held up.
+The script holds each player's camera with `game.camera` and reads the stick with `game.stick`. Both calls came to
+the game after v0.19.0, for the golf mod. The view's direction is the script's own, so the score knows the
+camera's turn and tilt exactly, and every machine has the same.
 
-A plain glove that the script holds in the air does not work for this. It falls at 15 units a frame, and after a
-while it stops answering the stick: in a run of Atlantis 1 its step fell to 0.4 units. A prop's glove
-(`game.disguise`) is a ghost. It sinks 8 units a frame, steps 6.4 units with the stick held, and can't die. So the
-ride makes every player a prop.
+The first version had neither call. It used the first-person view and read the glove's step with the stick held
+up. Its view didn't turn with the path. `tests/probes` has the probe scripts from that version.
 
-Probes in the real game (tests/probes) gave these numbers:
+Facts from probes in the real game:
 
-- A glove on the ground steps 5.1 units a frame with the stick held up.
-- The step's direction turns with C-right, as the view does.
-- In first person, `game.buttons` shows A, B, Z, L and R. It never shows the D-pad, C-left or C-right.
+- A plain glove that a script holds in the air falls at 15 units a frame, and after a while it stops answering the
+  stick. A prop's glove (`game.disguise`) is a ghost: it sinks 8 units a frame and can't die. So the ride makes
+  every player a prop, 35 units under the camera.
+- In first person, `game.buttons` never shows the D-pad, C-left or C-right. In the window program the D-pad never
+  reaches a script.
 - `game.move_enemy` in every frame moves a creature smoothly.
 - The screen drops text past a count of characters. A board of 8 long lines leaves no room for the legend.
-- A player's own prop doesn't show in their first-person view.
 - `game.view("no_hud")` hides the game's own counts and keeps the script's texts.
 
 ## Gaps in the game's calls
 
-Each one cost a workaround, or a part of the design. The game is g64coopdx v0.19.0.
+Each one cost a workaround, or a part of the design.
 
-1. **No call reads a player's view direction.** The stick workaround above stands in. A call that gives the view's
-   yaw and pitch would give the camera its own button. Another mod's thread is making this call.
-2. **No call reads the stick.** `game.buttons` gives buttons only.
-3. **No call turns one player's view.** The view doesn't follow the path's turns. The Z button stands in: the script
-   turns first person off for one frame, and every player's view starts again where the game's own camera looks.
-   One player's press turns every player's view.
-4. **The view's pitch is unknown.** The mouse tilts the Steady view. The score takes the view as level.
-5. **No call tells what is in a player's sight.** The script uses `game.ground` between the eye and the subject.
+1. **The camera's field of view is the game's own.** A script can't zoom the viewfinder.
+2. **No call tells what is in a player's sight.** The script uses `game.ground` between the eye and the subject.
    Walls don't hide a subject.
-6. **A creature's facing and action can't be read or set.** POSE comes from what the script makes a creature do.
-7. **No call draws an object of the script's own.** Bait is one of the game's pick-ups, and a flying item has no
+3. **A creature's facing and action can't be read or set.** POSE comes from what the script makes a creature do.
+4. **No call draws an object of the script's own.** Bait is one of the game's pick-ups, and a flying item has no
    picture.
-8. **Nothing lasts after the session.** The album and the records are in the session's values and are empty in the
+5. **Nothing lasts after the session.** The album and the records are in the session's values and are empty in the
    next session.
-9. **No call moves the players to a level by itself.** `game.pod_next` does, but the host takes it only while a pod
+6. **No call moves the players to a level by itself.** `game.pod_next` does, but the host takes it only while a pod
    race is on. The script calls `game.pod(true)` in the same frames. The race never starts: the players leave first.
-10. **No call holds a glove in the air.** A glove that the script places every frame falls, and then stops answering
-    the stick. The prop's ghost glove stands in. Its side effects: A also raises the prop that the other players
-    see, and Z would turn it.
-11. **In first person the D-pad and C-left and C-right never reach `game.buttons`.** The menu uses R and L.
-12. **No sound call.** The camera has no shutter sound.
-13. **The path is made from the garibs' places.** A script can't read the level's walls, so a path may pass through
-    one. A level's own path would need a level file or numbers written by hand.
-14. **The test engine has no first-person stick.** The window program turns the stick to the view on each machine.
-    The test engine doesn't, so the two-player test can't check where a camera points. `game.log` prints nothing
-    there: the test counts the script's log lines through its own lines.
+7. **No call takes a glove out of play.** The prop's ghost glove stands in.
+8. **No sound call.** The camera has no shutter sound.
+9. **The path is made from the garibs' places.** A script can't read the level's walls, so a path may pass through
+   one. A level's own path would need a level file or numbers written by hand.
+10. **The mouse doesn't turn a camera that a script holds.** Only the stick does.
+11. **`game.log` prints nothing in the test engine.** The test counts the script's log lines through its own lines.
+
+Gaps of v0.19.0 that the new calls closed: no call read or turned a player's view, and no call read the stick.
 
 ## Files
 
@@ -107,32 +99,31 @@ Each one cost a workaround, or a part of the design. The game is g64coopdx v0.19
 two players over a network that loses messages:
 
 - Two rides in Atlantis 1 with pictures by both players, bait, a popper and the whistle. Creatures come, feed and
-  dance. The dark glove shows.
+  dance. The dark glove shows. A player's stick turns that player's camera alone.
 - The report, the album's values in the session, the album's page and the way back to the menu.
 - The move to Carnival with the album kept, and a ride there.
 - The pack as it is: a closed course moves no one, and no item is open.
 - 0 desyncs and 0 hash mismatches.
 
-Seen in the Linux window program (v0.19.0) with the ROM, one player:
+Seen in the Linux window program with the ROM, one player:
 
-- The menu, the countdown, the ride, the camera's frame, pictures with scores, bait, the report's pages and the
-  menu after it, in Atlantis 1.
-- A ride along the path in each of the six courses (levels 10, 15, 20, 25, 30 and 35), and Z in Carnival.
+- The menu, the countdown, the ride, the viewfinder, pictures with scores, the report's pages and the menu after
+  it.
+- A ride in Atlantis 1, Carnival 1 and Prehistoric 1 with the script's camera: it turns with the path, and the
+  stick turns and tilts it.
 
 `sh tools/check.sh` with `GLOVER_ROM` passes.
 
 Not tested:
 
-- The Windows window program since the ride became a prop's ride. An earlier version ran there.
+- The Windows window program. The first version ran there.
 - A popper that makes a creature jump: in the test no creature was near enough.
 - More than two players, and a player who joins during a ride.
 - A whole ride of 100 seconds by hand, with a controller.
 
 Known weak points:
 
-- The view doesn't turn with the path (gap 3). With a controller the player turns with C-left and C-right or Z. With
-  the mouse it is easy.
-- A path can pass through a wall or a floor (gap 13).
+- A path can pass through a wall or a floor (gap 9).
 - The level's own enemies don't see a prop's glove. They stay where the level put them.
 
 ## New strings
@@ -140,5 +131,5 @@ Known weak points:
 `PHOTO SAFARI`, `ATLANTIS`, `CARNIVAL`, `PIRATES`, `PREHISTORIC`, `FORTRESS`, `SPACE`, `KINDS`, `ALBUM`, `SCORE`,
 `ITEMS`, `BAIT`, `POPPER`, `WHISTLE`, `REPORT`, `SIZE`, `POSE`, `CENTER`, `SAME KIND`, `NEW BEST`, `NEW COURSE`,
 `NEW ITEM`, `NEW RECORD`, `RIDE`, `AHEAD`, `FILM`, `RIDE TIME`, `CURIOUS`, `FEEDING`, `RUNNING`, `DANCING`,
-`JUMPING`, `DARK GLOVE`, the legend's `NEXT`, `OK`, `BACK`, `CAMERA`, `PICTURE`, `THROW`, `ITEM`, `LOOK`, and the
+`JUMPING`, `DARK GLOVE`, the legend's `NEXT`, `OK`, `BACK`, `CAMERA`, `PICTURE`, `THROW`, `ITEM`, and the
 creatures' names as the level editor lists them.

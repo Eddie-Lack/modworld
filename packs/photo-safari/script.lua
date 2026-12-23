@@ -2,10 +2,9 @@
 -- of the level's creatures. Each picture gets a score for size, pose and how well it is centered. The best picture
 -- of each kind goes into an album that lasts for the session. The album opens more courses and three items.
 --
--- The script can't read where a player looks. It learns it from the glove: in first person a held stick walks the
--- glove where the view looks. The script puts the glove back on the path in each frame, so the step the glove took
--- since then is the view's direction. A player holds the stick up to raise the camera. On the ride each player is a
--- prop: a prop's glove answers the stick in the air and can't die.
+-- The script holds each player's camera (game.camera). The camera sits on the path and turns with it. The stick
+-- (game.stick) turns the camera from the path's direction. On the ride each player is a prop under the camera: a
+-- prop's glove can't die.
 
 -- The courses: a level each, and the kinds the album needs before the course opens.
 local COURSES = {
@@ -46,8 +45,7 @@ local ITEM_SCORE = {3000, 8000, 15000}
 local ITEM_NAME = {"BAIT", "POPPER", "WHISTLE"}
 
 -- Buttons, as game.buttons gives them.
-local A, B, Z, L, R = 0x8000, 0x4000, 0x2000, 0x0020, 0x0010
-local D_UP, D_DOWN = 0x0800, 0x0400
+local A, B, Z, L, R, C_DOWN = 0x8000, 0x4000, 0x2000, 0x0020, 0x0010, 0x0004
 
 -- Numbers of the ride and the camera.
 local OPENING = 60       -- frames before the menu shows, while the level's opening runs
@@ -56,11 +54,13 @@ local GAP = 45           -- units between two players' seats on the path
 local RAIL_UP = 45       -- the path's height over the garibs it follows
 local RAIL_LEG = 4000    -- the longest step from one group of garibs to the next
 local RAIL_LONG = 7000   -- the path takes no more garibs once it is this long
-local FALL = 8           -- a prop's glove in the air sinks this far in a frame
-local EYE = 10           -- the view's eye over the glove
-local PITCH = -0.12      -- the view looks this far down, as a slope
-local FRAME_X = 0.62     -- the picture's half width, as a slope from the view's middle
-local FRAME_Y = 0.42     -- its half height
+local SEAT = 35          -- the prop's glove under the camera
+local AHEAD = 140        -- the camera looks at the path this far ahead
+local TURN = 0.07        -- the stick's fastest turn in a frame, in radians
+local TURN_FINE = 0.03   -- the same with the viewfinder up
+local TILT_MAX = 0.7     -- the camera tilts this far up and down, in radians
+local FRAME_X = 0.373    -- the picture's half width, as a slope from the view's middle
+local FRAME_Y = 0.252    -- its half height
 local CENTER = 0.012     -- a subject this near the middle, as a squared slope, is centered
 local FAR = 900          -- no subject is farther
 local THROW = 200        -- how far an item flies
@@ -112,7 +112,6 @@ local darkDone = false
 local report = {}
 local rideScore = 0
 local unlocked = {}
-local recenter = false
 local hudSig = ""
 local album = {}      -- by kind's place: the best score, with what this level asked for and the host hasn't added
 local adds = {}
@@ -478,12 +477,13 @@ end
 
 -- ---- A picture.
 
--- Everything in the picture's frame, from an eye that looks along dx, dz: each with its slopes from the middle.
-local function inFrame(ex, ey, ez, dx, dz)
+-- Everything in the picture's frame, from an eye with the view v: each with its slopes from the middle. v holds
+-- the view's forward, right and up directions.
+local function inFrame(ex, ey, ez, v)
   local list = {}
   local function try(kind, state, x, y, z)
     local rx, ry, rz = x - ex, y - ey, z - ez
-    local fwd = rx * dx + rz * dz
+    local fwd = rx * v.fx + ry * v.fy + rz * v.fz
     if fwd < 25 then
       return
     end
@@ -491,8 +491,8 @@ local function inFrame(ex, ey, ez, dx, dz)
     if dist > FAR then
       return
     end
-    local sx = (rx * dz - rz * dx) / fwd
-    local sy = ry / fwd - PITCH
+    local sx = (rx * v.rx + rz * v.rz) / fwd
+    local sy = (rx * v.ux + ry * v.uy + rz * v.uz) / fwd
     if DEBUG then
       game.log(string.format("photo-safari: kind %d %s far %.0f across %.2f up %.2f", kind, state, dist, sx, sy))
     end
@@ -663,7 +663,6 @@ local function drawRide(flash)
   end
   hudSig = sig
   game.hud_clear()
-  game.hud_text(-1, 160, 12, COURSES[course].name, 0xFFFFFF)
   for p = 0, 15 do
     local s = players[p]
     if s then
@@ -672,8 +671,8 @@ local function drawRide(flash)
         text = text .. "   " .. ITEM_NAME[s.item]
       end
       game.hud_text(p, 160, 228, text, s.film > 0 and 0xFFD040 or 0xFF6050)
+      game.hud_text(p, 160, 120, "+", 0xFFFFFF)
       if s.cam then
-        game.hud_text(p, 160, 120, "+", 0xFFFFFF)
         if count <= 4 then
           game.hud_box(p, 160, 47, 216, 2, 0xFFFFFF, 200)
           game.hud_box(p, 160, 193, 216, 2, 0xFFFFFF, 200)
@@ -697,7 +696,6 @@ local function setMode(m)
   page = 1
   -- The report keeps the ride's view, from the path's end.
   local ride = m == "count" or m == "ride" or m == "report"
-  game.first_person(ride and "steady" or "off")
   for p = 0, 15 do
     local s = players[p]
     if s then
@@ -710,6 +708,7 @@ local function setMode(m)
         game.disguise(p)
       end
       if not ride and s.last then
+        game.camera(p)
         game.to_start(p)
         s.last = nil
       end
@@ -756,17 +755,16 @@ local function startRide()
   for p = 0, 15 do
     local s = players[p]
     if s then
-      s.film, s.roll, s.cam, s.last, s.wait, s.item = film(), {}, false, nil, 0, 0
+      s.film, s.roll, s.cam, s.last, s.wait, s.item, s.turn, s.tilt = film(), {}, false, nil, 0, 0, 0, 0
       nextItem(s)
     end
   end
   setMode("count")
-  local lines = {"[DU] CAMERA", itemOpen(1) and "[A] PICTURE [B] THROW" or "[A] PICTURE"}
+  local lines = {"[Z] CAMERA", itemOpen(1) and "[A] PICTURE [B] THROW" or "[A] PICTURE"}
   if itemOpen(2) or itemOpen(3) then
     lines[#lines + 1] = (itemOpen(2) and "[R] ITEM " or "") .. (itemOpen(3) and "[L] WHISTLE" or "")
   end
-  lines[#lines + 1] = "[CL] [CR] LOOK"
-  lines[#lines + 1] = "[Z] AHEAD"
+  lines[#lines + 1] = "[CD] AHEAD"
   legend(lines)
 end
 
@@ -890,30 +888,61 @@ local function anyPressed(bit)
   return false
 end
 
+-- The view of a player on the path: the path's direction ahead, turned and tilted by the player.
+local function viewOf(s, d)
+  local x, y, z = railAt(d)
+  local ax, ay, az = railAt(d + AHEAD)
+  local bx, bz = ax - x, az - z
+  local m = (bx * bx + bz * bz) ^ 0.5
+  if m < 1 then
+    local _, _, _, dx, dz = railAt(d)
+    bx, bz, m = dx, dz, 1
+  end
+  bx, bz = bx / m, bz / m
+  local c, n = math.cos(s.turn), math.sin(s.turn)
+  local hx, hz = bx * c + bz * n, bz * c - bx * n
+  local tc, tn = math.cos(s.tilt), math.sin(s.tilt)
+  return {fx = hx * tc, fy = tn, fz = hz * tc, rx = hz, rz = -hx, ux = -hx * tn, uy = tc, uz = -hz * tn}
+end
+
 local function ridePlayer(p, s, dist, f)
-  local x, y, z = game.pos(p)
-  local rx, ry, rz = railAt(dist - s.seat * GAP)
-  if x and s.last then
-    -- The step the glove took since the script put it on the path: a held stick's direction, which is the view's.
-    local dx, dz = x - s.last[1], z - s.last[3]
-    local m2 = dx * dx + dz * dz
-    if m2 > 9 and m2 < 400 then
-      local m = m2 ^ 0.5
-      s.cam, s.dx, s.dz = true, dx / m, dz / m
-    else
-      s.cam = false
+  local d = dist - s.seat * GAP
+  local rx, ry, rz = railAt(d)
+  s.cam = s.now & Z ~= 0
+  local sx, sy = game.stick(p)
+  if sx then
+    local rate = s.cam and TURN_FINE or TURN
+    if sx > 8 or sx < -8 then
+      s.turn = s.turn + sx / 80 * rate
+    end
+    if sy > 8 or sy < -8 then
+      s.tilt = s.tilt + sy / 80 * rate * 0.7
+    end
+    if s.turn > 3.1415927 then
+      s.turn = s.turn - 6.2831853
+    elseif s.turn < -3.1415927 then
+      s.turn = s.turn + 6.2831853
+    end
+    if s.tilt > TILT_MAX then
+      s.tilt = TILT_MAX
+    elseif s.tilt < -TILT_MAX then
+      s.tilt = -TILT_MAX
     end
   end
+  if pressed(p, s, C_DOWN) then
+    s.turn, s.tilt = 0, 0
+  end
+  local v = viewOf(s, d)
   if s.wait > 0 then
     s.wait = s.wait - 1
   end
   local flash = false
-  if mode == "ride" and s.last then
-    local ex, ey, ez = s.last[1], s.last[2] - FALL + EYE, s.last[3]
+  local ex, ey, ez = rx, ry, rz
+  if mode == "ride" then
     if s.cam and pressed(p, s, A) and s.film > 0 then
       s.film = s.film - 1
       flash = true
-      local shot = scorePicture(inFrame(ex, ey, ez, s.dx, s.dz))
+      local shot = scorePicture(inFrame(ex, ey, ez, v))
       if shot then
         game.log("photo-safari: player " .. (p + 1) .. " " .. KINDS[shot.i][2] .. " size " .. shot.size .. " pose "
                  .. shot.pose .. " *" .. shot.times .. " same kind " .. shot.others .. " score " .. shot.score)
@@ -925,11 +954,12 @@ local function ridePlayer(p, s, dist, f)
         s.roll[shot.i] = shot
       end
     end
-    if s.cam and pressed(p, s, B) and s.item > 0 and s.wait == 0 then
-      for _, far in ipairs({THROW, THROW * 0.6}) do
-        local tx, tz = ex + s.dx * far, ez + s.dz * far
-        local g = game.ground(tx, ey, tz)
-        if g then
+    if pressed(p, s, B) and s.item > 0 and s.wait == 0 then
+      for step = 2, 20 do
+        local far = step * 20
+        local tx, ty, tz = ex + v.fx * far, ey + v.fy * far, ez + v.fz * far
+        local g = game.ground(tx, ty + 60, tz)
+        if g and (g >= ty or step == 20) then
           landings[#landings + 1] = {item = s.item, x = tx, y = g, z = tz, at = f + THROW_FRAMES}
           s.wait = 40
           break
@@ -952,8 +982,9 @@ local function ridePlayer(p, s, dist, f)
       end
     end
   end
-  game.place(p, rx, ry + FALL, rz)
-  s.last = {rx, ry + FALL, rz}
+  game.place(p, rx, ry - SEAT, rz)
+  game.camera(p, ex, ey, ez, ex + v.fx * 100, ey + v.fy * 100, ez + v.fz * 100)
+  s.last = {rx, ry, rz}
   return flash
 end
 
@@ -973,15 +1004,6 @@ local function rideFrame(f)
     end
   else
     dist = (f - modeAt) * railLen / rideFrames()
-  end
-  -- Z turns every view to where the game's own camera looks, which follows the path: first person goes off for a
-  -- frame. No call turns one player's view.
-  if recenter then
-    game.first_person("steady")
-    recenter = false
-  elseif mode == "ride" and anyPressed(Z) then
-    game.first_person("off")
-    recenter = true
   end
   local flash = false
   for p = 0, 15 do
@@ -1033,9 +1055,9 @@ end
 
 local function menuFrame()
   local move = 0
-  if anyPressed(R) or anyPressed(D_DOWN) then
+  if anyPressed(R) then
     move = 1
-  elseif anyPressed(L) or anyPressed(D_UP) then
+  elseif anyPressed(L) then
     move = -1
   end
   if move ~= 0 then
@@ -1066,7 +1088,7 @@ function on_join(p)
   while used[seat] do
     seat = seat + 1
   end
-  players[p] = {seat = seat, film = 0, roll = {}, cam = false, wait = 0, item = 0, now = 0, was = 0}
+  players[p] = {seat = seat, film = 0, roll = {}, cam = false, wait = 0, item = 0, now = 0, was = 0, turn = 0, tilt = 0}
   if seat + 1 > seats then
     seats = seat + 1
   end
@@ -1133,7 +1155,7 @@ function on_frame()
     for p = 0, 15 do
       local s = players[p]
       if s and s.last then
-        game.place(p, s.last[1], s.last[2], s.last[3])
+        game.place(p, s.last[1], s.last[2] - SEAT, s.last[3])
       end
     end
     if anyPressed(A) then

@@ -4,8 +4,9 @@
  * own tests of its packs do (tests/rom/rules.c in g64coopdx). The test adds a few lines to the end of the pack's
  * script. They count what the script does in global variables that the test reads. Every machine runs the same lines.
  *   - A ride, Atlantis 1, two players, with the test copy of the pack (tests/make-test-pack.sh: a short ride, every
- *     item and course open). Both players raise the camera and take pictures. Player 0 throws bait, then a popper,
- *     and whistles. The report shows, the album gets its scores, and the menu comes back. The album's page shows.
+ *     item and course open). The script holds both cameras. Both players raise the viewfinder and take pictures.
+ *     Player 0 throws bait, then a popper, and whistles, and turns its camera with the stick. The report shows,
+ *     the album gets its scores, and the menu comes back. The album's page shows.
  *     A second ride shows the dark glove. Then the players choose Carnival and both arrive there with the album.
  *   - The pack as it is, Atlantis 1, two players: a closed course moves no one, and B throws nothing.
  *   - No machine is told of a desync, and every hash check of the host matches.
@@ -33,6 +34,7 @@ enum { ATLANTIS1 = 10, CARNIVAL1 = 15 };
 #define DEADLINE 4
 #define WINDOW 32
 #define A 0x8000
+#define Z 0x2000
 #define B 0x4000
 #define L 0x0020
 #define R 0x0010
@@ -50,7 +52,7 @@ typedef struct {
     int p;
     uint32_t from, to;
     unsigned buttons;
-    int y;
+    int x;
 } press;
 
 static packet packets[MAX_PACKETS];
@@ -126,8 +128,7 @@ static rb_input controller(int p) {
     for (i = 0; i < planCount; i++)
         if (plan[i].p == p && now >= plan[i].from && now <= plan[i].to) {
             in.buttons = (uint16_t)plan[i].buttons;
-            in.y = (int8_t)plan[i].y;
-            in.x = 0;
+            in.x = (int8_t)plan[i].x;
         }
     return in;
 }
@@ -251,6 +252,15 @@ static const char extra[] =
     "  if k then testProps = testProps + 1; return tDisguise(p, k) end\n"
     "  return tDisguise(p)\n"
     "end\n"
+    "testCams, testD0x, testD0z, testD1x, testD1z = 0, 0, 1, 0, 1\n"
+    "local tCamera = game.camera\n"
+    "game.camera = function(p, x, y, z, ax, ay, az)\n"
+    "  if not x then return tCamera(p) end\n"
+    "  testCams = testCams + 1\n"
+    "  if p == 0 then testD0x, testD0z = (ax - x) / 100, (az - z) / 100 end\n"
+    "  if p == 1 then testD1x, testD1z = (ax - x) / 100, (az - z) / 100 end\n"
+    "  return tCamera(p, x, y, z, ax, ay, az)\n"
+    "end\n"
     "local tFrame = on_frame\n"
     "function on_frame()\n"
     "  tFrame()\n"
@@ -273,21 +283,22 @@ static int both(const char *start) {
 /* A ride of 300 frames starts at the test's frame 100 and again at 720. */
 static const press ridePlan[] = {
     {0, 100, 103, A, 0},                          /* the menu: ATLANTIS */
-    {0, 170, 470, 0, 80},     {1, 170, 470, 0, 80}, /* the camera is up */
-    {0, 200, 202, A, 80},     {1, 210, 212, A, 80}, {0, 230, 232, A, 80}, {1, 250, 252, A, 80},
-    {0, 260, 262, B, 80},                         /* bait */
-    {0, 300, 302, A, 80},     {1, 305, 307, A, 80},
-    {0, 320, 322, R, 80},     {0, 330, 332, B, 80}, /* the popper */
-    {0, 350, 352, A, 80},     {1, 356, 358, A, 80},
-    {0, 380, 382, L, 80},                         /* the whistle */
-    {0, 395, 397, A, 80},     {1, 400, 402, A, 80}, {0, 430, 432, A, 80},
+    {0, 170, 470, Z, 0},      {1, 170, 470, Z, 0}, /* the viewfinder is up */
+    {0, 200, 202, A | Z, 0},  {1, 210, 212, A | Z, 0}, {0, 230, 232, A | Z, 0}, {1, 250, 252, A | Z, 0},
+    {0, 260, 262, B | Z, 0},                      /* bait */
+    {0, 300, 302, A | Z, 0},  {1, 305, 307, A | Z, 0},
+    {0, 320, 322, R | Z, 0},  {0, 330, 332, B | Z, 0}, /* the popper */
+    {0, 350, 352, A | Z, 0},  {1, 356, 358, A | Z, 0},
+    {0, 380, 382, L | Z, 0},                      /* the whistle */
+    {0, 395, 397, A | Z, 0},  {1, 400, 402, A | Z, 0}, {0, 430, 432, A | Z, 0},
+    {0, 440, 455, 0, 80},                         /* player 0 turns the camera to the right */
 };
 
 static void ride(Engine *e, const void *boot, const char *script) {
     unsigned long romSize = 0;
     const uint8_t *rom = engine_rom(e, &romSize);
     char text[300];
-    double shots, none, sum;
+    double shots, none, sum, same;
     int i, p, ok;
     if (!start(e, boot, 2, script, extra))
         return;
@@ -297,15 +308,21 @@ static void ride(Engine *e, const void *boot, const char *script) {
     check(both("PHOTO SAFARI"), "the menu shows in both games");
     run(120);
     in_game(1);
-    check(G64LuaGlobal("testProps") == 2, "the ride starts: both players are props");
+    check(G64LuaGlobal("testProps") == 2 && G64LuaGlobal("testCams") > 0,
+          "the ride starts: both players are props, and the script holds their cameras");
     run(300);
     in_game(1);
+    same = G64LuaGlobal("testD0x") * G64LuaGlobal("testD1x") + G64LuaGlobal("testD0z") * G64LuaGlobal("testD1z");
+    snprintf(text, sizeof text,
+             "player 0's stick turns its camera: the two cameras' directions give %.2f (1 is the same)", same);
+    check(same < 0.9, text);
     shots = G64LuaGlobal("testShots");
     none = G64LuaGlobal("testNone");
     snprintf(text, sizeof text, "pictures: %.0f with a subject, %.0f without", shots, none);
     check(shots > 0 && shots + none == 11, text);
     snprintf(text, sizeof text,
-             "items: bait landed %.0f, popper %.0f; creatures curious %.0f, feeding %.0f, jumping %.0f, dancing %.0f", G64LuaGlobal("testBait"), G64LuaGlobal("testPop"), G64LuaGlobal("testLured"),
+             "items: bait landed %.0f, popper %.0f; creatures curious %.0f, feeding %.0f, jumping %.0f, dancing %.0f",
+             G64LuaGlobal("testBait"), G64LuaGlobal("testPop"), G64LuaGlobal("testLured"),
              G64LuaGlobal("testFeed"), G64LuaGlobal("testJump"), G64LuaGlobal("testDance"));
     check(G64LuaGlobal("testBait") == 1 && G64LuaGlobal("testPop") == 1 && G64LuaGlobal("testDance") > 0, text);
     run(120);
@@ -352,10 +369,10 @@ static void ride(Engine *e, const void *boot, const char *script) {
         static press again[5];
         uint32_t t = now;
         again[0].p = 0, again[0].from = t + 5, again[0].to = t + 7, again[0].buttons = A;
-        again[1].p = 0, again[1].from = t + 80, again[1].to = t + 370, again[1].y = 80;
-        again[2].p = 0, again[2].from = t + 100, again[2].to = t + 102, again[2].buttons = L, again[2].y = 80;
-        again[3].p = 0, again[3].from = t + 345, again[3].to = t + 347, again[3].buttons = A, again[3].y = 80;
-        again[4].p = 0, again[4].from = t + 355, again[4].to = t + 357, again[4].buttons = A, again[4].y = 80;
+        again[1].p = 0, again[1].from = t + 80, again[1].to = t + 370, again[1].buttons = Z;
+        again[2].p = 0, again[2].from = t + 100, again[2].to = t + 102, again[2].buttons = L | Z;
+        again[3].p = 0, again[3].from = t + 345, again[3].to = t + 347, again[3].buttons = A | Z;
+        again[4].p = 0, again[4].from = t + 355, again[4].to = t + 357, again[4].buttons = A | Z;
         plan = again;
         planCount = 5;
         run(480);
@@ -387,7 +404,7 @@ static void ride(Engine *e, const void *boot, const char *script) {
         check(ok, "CARNIVAL: both players arrive there, with the album and the menu");
         /* A ride there. */
         go[0].p = 0, go[0].from = now + 5, go[0].to = now + 7, go[0].buttons = A;
-        go[1].p = 0, go[1].from = now + 90, go[1].to = now + 380, go[1].buttons = 0, go[1].y = 80;
+        go[1].p = 0, go[1].from = now + 90, go[1].to = now + 380, go[1].buttons = Z;
         run(480);
         check(both("REPORT"), "a ride in Carnival ends with the report");
     }
@@ -401,7 +418,7 @@ static void closed(Engine *e, const void *boot, const char *script) {
     static const press p[] = {
         {0, 100, 102, R, 0}, {0, 115, 117, A, 0},  /* CARNIVAL, closed */
         {0, 140, 142, L, 0}, {0, 155, 157, A, 0},  /* back to ATLANTIS, a ride */
-        {0, 230, 330, 0, 80}, {0, 260, 262, B, 80}, {0, 280, 282, L, 80}, {0, 300, 302, A, 80},
+        {0, 230, 330, Z, 0}, {0, 260, 262, B | Z, 0}, {0, 280, 282, L | Z, 0}, {0, 300, 302, A | Z, 0},
     };
     char text[200];
     if (!start(e, boot, 2, script, extra))

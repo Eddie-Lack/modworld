@@ -6,7 +6,7 @@
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
-g=$root/game/g64coopdx
+g=${GAME_DIR:-$root/game/g64coopdx}
 out=$g/build/tests
 [ -n "$GLOVER_ROM" ] || { echo "skipped: set GLOVER_ROM to your ROM's path"; exit 0; }
 mkdir -p "$out/safari-pack"
