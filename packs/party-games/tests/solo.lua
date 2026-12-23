@@ -13,7 +13,7 @@ function test_before(T)
     game.place(0, x, GY, z)
   elseif n == 6 and S.state == "go" and not S.safe[0] then
     local x, y, z = game.pos(0)
-    game.place(0, x, GY, z + 7)
+    game.place(0, x, GY, z - 7)
   elseif n == 9 then
     -- The glove takes the potion, then goes to a hunter while it is big.
     if S.potion then

@@ -37,7 +37,7 @@ function test_before(T)
     for p = 0, 2 do
       if alive[p] and not S.safe[p] and (S.state == "go" or p == 2) then
         local x, y, z = game.pos(p)
-        game.place(p, x, GY, z + 7)
+        game.place(p, x, GY, z - 7)
       end
     end
   elseif n == 7 then

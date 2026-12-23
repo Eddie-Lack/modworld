@@ -31,7 +31,7 @@ game.pause_row("checkpoint", false)
 -- script removes still counts. So the script makes every mark once, at the level's start, and never removes one.
 local RING_COURT = {0, 1300}   -- a ring: RING BASH and ICE CHASE
 local BIG_COURT = {-800, 1300} -- a ring with the red potion in its middle: BIG GLOVE
-local PAD_COURT = {800, 1300}  -- five pads of colored potions: COLOR DASH
+local PAD_COURT = {800, 1300}  -- five pads of pick-ups, each of one color: COLOR DASH
 local ROW_COURT = {0, 2010}    -- a row of crystals that ends in a black potion: LAST GARIB
 local RUN_COURT = {0, 500}     -- a start line and a far line: STATUES
 local STAGE = {-800, 2200}     -- bare floor: FLAG CALL, LAVA SKIP and ECHO
@@ -85,6 +85,7 @@ local hud = {}           -- title, info, cue, cueColor, cueSize, and mine: by pl
 local hudDrawn = nil
 local playAt = 0
 local joinAt = 0         -- the frame the last player came in
+local watching = {}      -- by player: the player whose view they see while they are out
 
 -- ---- Helpers
 
@@ -386,12 +387,15 @@ games[2] = {
   end,
 }
 
+-- COLOR DASH's pads: a name, the cue's color and the pick-up whose look has that color. The pads stand on a half
+-- circle beyond the gloves, where the game's camera shows them all. A glove runs about 5 units a frame: the two end
+-- pads are 240 apart, and the shortest call is 38 frames.
 local PADS = {
-  {"BLUE", BLUE, 6}, {"YELLOW", YELLOW, 5}, {"RED", RED, 4}, {"GREEN", GREEN, 2}, {"BLACK", GRAY, 1},
+  {"WHITE", GRAY, 0}, {"YELLOW", YELLOW, 5}, {"RED", RED, 4}, {"GREEN", GREEN, 2}, {"BLACK", 0x202020, 1},
 }
 local function pad_place(i)
-  local a = (i - 1) * TAU / #PADS
-  return PAD_COURT[1] + 150 * math.cos(a), PAD_COURT[2] + 150 * math.sin(a)
+  local a = TAU / 2 + (i - 1) * TAU / 8
+  return PAD_COURT[1] + 120 * math.cos(a), PAD_COURT[2] + 120 * math.sin(a)
 end
 
 games[3] = {
@@ -422,7 +426,7 @@ games[3] = {
         S.pad = pad
         S.calls = S.calls + 1
         S.state = "call"
-        S.until_ = f + math.max(34, 86 - 5 * S.calls)
+        S.until_ = f + math.max(38, 86 - 5 * S.calls)
       end
     elseif S.state == "call" then
       hud.cue, hud.cueColor = PADS[S.pad][1], PADS[S.pad][2]
@@ -430,7 +434,7 @@ games[3] = {
         local x, z = pad_place(S.pad)
         for _, p in ipairs(alive_list()) do
           local dx, dz = P[p].x - x, P[p].z - z
-          if dx * dx + dz * dz > 55 * 55 then
+          if dx * dx + dz * dz > 45 * 45 then
             out(p)
           end
         end
@@ -496,15 +500,16 @@ games[4] = {
 }
 
 -- LAST GARIB's row: 12 crystals, then the black potion. The marks stay. A hunter stands behind the next one to
--- take, and steps along the row. A row starts at a random crystal, so its length differs.
-local ROW_Z, ROW_COUNT = ROW_COURT[2] + 90, 13
+-- take, and steps along the row. A row starts at a random crystal, so its length differs. The game's camera looks
+-- toward smaller z: the row lies beyond the gloves, where every player sees it.
+local ROW_Z, ROW_COUNT = ROW_COURT[2] - 90, 13
 local function row_x(i)
   return ROW_COURT[1] + (i - (ROW_COUNT + 1) / 2) * 30
 end
 
 local function point_at_row()
   if S.front <= ROW_COUNT then
-    game.hunter(0, 6, row_x(S.front), 0, ROW_Z + 40, 1200)
+    game.hunter(0, 6, row_x(S.front), 0, ROW_Z - 40, 1200)
   end
 end
 
@@ -628,7 +633,8 @@ games[5] = {
   end,
 }
 
-local RUN_FROM, RUN_TO = RUN_COURT[2] - 420, RUN_COURT[2] + 420
+-- The gloves run toward smaller z, away from the game's camera: the far line is ahead of them on the screen.
+local RUN_FROM, RUN_TO = RUN_COURT[2] + 420, RUN_COURT[2] - 420
 
 games[6] = {
   name = "STATUES",
@@ -640,7 +646,7 @@ games[6] = {
     S.state, S.until_, S.done, S.safe = "go", 0, {}, {}
   end,
   start = function()
-    game.hunter(0, 6, CX, 0, RUN_TO + 80, 1200)
+    game.hunter(0, 6, CX, 0, RUN_TO - 80, 1200)
     S.until_ = f + game.random(30, 70)
   end,
   tick = function(t)
@@ -674,7 +680,7 @@ games[6] = {
     local running = 0
     for _, p in ipairs(alive_list()) do
       if not S.safe[p] and not pending[p] then
-        if P[p].z >= RUN_TO then
+        if P[p].z <= RUN_TO then
           S.safe[p] = true
           S.done[#S.done + 1] = p
           game.freeze(p, true)
@@ -1041,7 +1047,7 @@ games[11] = {
 }
 
 -- LONG SHOT: 6 seconds to load the shot, then every glove flies 12 units for each press.
-local SHOT_FROM, SHOT_STEP, SHOT_GOAL = RUN_FROM + 60, 12, 40
+local SHOT_FROM, SHOT_STEP, SHOT_GOAL = RUN_FROM - 60, 12, 40
 
 games[12] = {
   name = "LONG SHOT",
@@ -1077,7 +1083,7 @@ games[12] = {
       local u = (f - S.at) / 40
       for _, p in ipairs(list) do
         local d = S.n[p] * SHOT_STEP
-        game.place(p, S.x[p], GY + d * u * (1 - u), SHOT_FROM + d * u)
+        game.place(p, S.x[p], GY + d * u * (1 - u), SHOT_FROM - d * u)
       end
       if f - S.at >= 40 then
         S.state, S.at = "land", f
@@ -1097,7 +1103,8 @@ games[12] = {
   end,
 }
 
-local SETS = {{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}, {1, 2, 3, 10}, {4, 5, 6, 11}, {7, 8, 9, 12}}
+-- The sets: all, then one for each of the three party games that the minigames' ideas come from.
+local SETS = {{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}, {1, 2, 3, 11}, {4, 5, 6, 12}, {7, 8, 9, 10}}
 
 -- ---- The match
 
@@ -1108,9 +1115,11 @@ local function draw_board()
     return pa > pb or (pa == pb and a < b)
   end)
   game.board(1, phase == "final" and "FINAL" or "ROUND " .. round .. "/" .. rounds())
+  -- The four players with the most points, each with the number that the HUD calls them by. The game draws about 180
+  -- characters of text in a frame: a longer board would push other text off the screen.
   for i = 1, 7 do
-    local p = list[i]
-    game.board(i + 1, p and ("{" .. p .. "} " .. (points[p] or 0)) or "")
+    local p = i <= 4 and list[i]
+    game.board(i + 1, p and ("P" .. (p + 1) .. " {" .. p .. "} " .. (points[p] or 0)) or "")
   end
 end
 
@@ -1143,8 +1152,34 @@ local function draw_hud()
   for p = 0, 15 do
     local mine = hud.mine and hud.mine[p]
     if mine and game.has_player(p) then
-      game.hud_box(p, 160, 104, 110, 18, mine[2], 200)
-      game.hud_text(p, 160, 104, mine[1], WHITE, 2)
+      game.hud_box(p, 160, 214, 110, 18, mine[2], 200)
+      game.hud_text(p, 160, 214, mine[1], WHITE, 2)
+    end
+  end
+end
+
+-- A player who is out of the round, or who joined during it, sees the view of a player who is still in.
+local function spectate()
+  local list = alive_list()
+  for p = 0, 15 do
+    if game.has_player(p) then
+      local q = nil
+      if not alive[p] and #list > 0 then
+        q = watching[p]
+        if not (q and alive[q] and game.has_player(q)) then
+          q = list[1]
+        end
+      end
+      if q ~= watching[p] then
+        if q then
+          game.watch(p, q)
+        else
+          game.watch(p)
+        end
+        watching[p] = q
+      end
+    else
+      watching[p] = nil
     end
   end
 end
@@ -1168,8 +1203,10 @@ local function clean()
       game.legend_show(p, false)
       game.spell(p, "hercules", 0)
       game.boost(p)
+      game.watch(p)
     end
   end
+  watching = {}
   team = {}
   hud.mine = {}
   hud.cueSize = nil
@@ -1299,13 +1336,14 @@ function on_start()
   mark(BIG_POTION, BIG_COURT[1], BIG_COURT[2])
   for i, pad in ipairs(PADS) do
     local x, z = pad_place(i)
-    ring(x, z, 22, 3, pad[3])
+    ring(x, z, 26, 5, pad[3])
+    mark(pad[3], x, z)
   end
   for i = 1, ROW_COUNT do
     mark(i == ROW_COUNT and BLACK_POTION or CRYSTAL, row_x(i), ROW_Z)
   end
   for i = -3, 3 do
-    mark(RUBY, RUN_COURT[1] + i * 100, RUN_FROM + 30)
+    mark(RUBY, RUN_COURT[1] + i * 100, RUN_FROM - 30)
     mark(CRYSTAL, RUN_COURT[1] + i * 100, RUN_TO)
   end
   for i = -1, 1 do
@@ -1419,6 +1457,9 @@ function on_frame()
     if phase == "play" and mg.after then
       mg.after()
     end
+    if phase == "play" then
+      spectate()
+    end
     if phase == "result" then
       hud.cue = nil
       for _, p in ipairs(players()) do
@@ -1429,6 +1470,10 @@ function on_frame()
   elseif phase == "result" then
     hud.info = #winners > 0 and "WINNER " .. names(winners) or (solo and "MISS" or "DRAW")
     hud.cue = nil
+    -- Every player's own number and points.
+    for _, p in ipairs(players()) do
+      hud.mine[p] = {"P" .. (p + 1) .. "  " .. (points[p] or 0), 0x303030}
+    end
     if f == phaseAt + 30 then
       for _, w in ipairs(winners) do
         tell(w, "+" .. prize(), 60)
@@ -1448,6 +1493,10 @@ function on_frame()
       end
     end
     hud.title, hud.cue = "PARTY GAMES", nil
+    hud.mine = {}
+    for _, p in ipairs(players()) do
+      hud.mine[p] = {"P" .. (p + 1) .. "  " .. (points[p] or 0), 0x303030}
+    end
     hud.info = (best > 0 and #list > 0) and "WINNER " .. names(list) or "DRAW"
     if f >= phaseAt + party.final then
       new_match()
