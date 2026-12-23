@@ -6,8 +6,8 @@
 -- LINK frames without a new trick. A walk on the ball keeps a combo open. A combo is lost, with the special meter,
 -- when the glove is hurt, dies, or touches the ground too soon after a trick in the air. That is a fall.
 --
--- A trick is worth less each time the player uses it in a run (STALE). In one combo, the same trick raises the
--- number of tricks twice at most.
+-- A trick is worth less each time the player uses it in a run (STALE). In one combo, the same trick counts twice at
+-- most.
 --
 -- Paid combos fill the special meter. A full meter is lit: the glove runs faster and jumps higher, the ball glows,
 -- and three orders of moves in one combo become special tricks (SPECIALS).
@@ -24,9 +24,9 @@
 
 -- ---- Numbers. A frame is a twentieth of a second.
 
-local LINK = 26             -- frames on the ground before a combo is paid
+local LINK = 16             -- frames on the ground before a combo is paid
 local AIR_MAX = 90          -- a longer time off the ground is no jump: the glove swims or hangs
-local WALK_MAX = 120        -- a walk on the ball keeps a combo open for this long
+local WALK_MAX = 120        -- a walk on the ball or a dribble keeps a combo open for this long
 local FALL_FREEZE = 14      -- frames a glove is held after a fall
 local READY = 60            -- the count before a run
 local OVERTIME = 200        -- the longest wait for open combos after the clock
@@ -36,7 +36,7 @@ local CELL = 300            -- Turf: the side of a square
 local SPECIAL_FULL = 1000   -- the special meter's top
 local SPECIAL_KEEP = 400    -- a lit meter goes out below this
 local SPECIAL_POINTS = 8    -- points of a paid combo for one unit of the meter
-local STALE = {100, 80, 60, 40, 25, 15}     -- percent of a trick's value at its 1st, 2nd, ... use in a run
+local STALE = {100, 75, 50, 25, 10}  -- percent of a trick's value at its 1st, 2nd, ... use in a run
 local GARIB_POINTS = 25     -- a garib taken in a combo
 local GARIB_LINE = 5        -- garibs in one combo that make a garib line
 local WALK_START = 10       -- frames on the ball before the walk is a trick
@@ -50,15 +50,15 @@ local LONG_JUMP = 260       -- a jump this far over the ground is a trick
 local TRICKS = {
   cartwheel   = {label = "CARTWHEEL", base = 150, busy = 30},
   double_jump = {label = "DOUBLE JUMP", base = 100, clear = 3},
-  air_slap    = {label = "AIR SLAP", base = 200, clear = 5},
+  air_slap    = {label = "AIR SLAP", base = 150, clear = 5},
   slam        = {label = "FIST SLAM", base = 250, busy = 8},
   slap        = {label = "SLAP", base = 80},
-  throw       = {label = "THROW", base = 120},
-  lob         = {label = "LOB", base = 180},
-  catch       = {label = "CATCH", base = 220},
+  throw       = {label = "THROW", base = 120, busy = 16},
+  lob         = {label = "LOB", base = 100, busy = 12},
+  catch       = {label = "CATCH", base = 350},
   bounce      = {label = "DRIBBLE", base = 60},
   climb       = {label = "LEDGE GRAB", base = 200},
-  spell       = {label = "BALL SPELL", base = 300},
+  spell       = {label = "BALL SPELL", base = 150, busy = 27},
   frog_jump   = {label = "FROG LEAP", base = 150},
   walk        = {label = "BALL WALK", base = 100},
   big_air     = {label = "BIG AIR", base = 300},
@@ -152,10 +152,11 @@ local function new_player()
     link = 0,               -- the frame at which the combo is paid
     garibs = 0,             -- garibs taken in this combo
     air = false,            -- off the ground
+    airTrick = false,       -- a trick was done in this jump
     airStart = 0, takeX = 0, takeY = 0, takeZ = 0, peak = 0,
     clearUntil = 0,         -- a touch of the ground before this frame is a fall
     walk = 0,               -- frames on the ball in a row
-    walkTotal = 0,          -- frames on the ball in this combo
+    walkTotal = 0,          -- frames on the ball or in a dribble in this combo
     special = 0, lit = false,
     held = 0,               -- held after a fall until this frame
     health = nil,
@@ -353,6 +354,7 @@ end
 
 local function reset_combo(st)
   st.sum, st.count = 0, 0
+  st.airTrick = false
   st.names, st.moves, st.inCombo, st.cells = {}, {}, {}, {}
   st.garibs, st.walkTotal = 0, 0
   st.clearUntil = 0
@@ -374,11 +376,16 @@ local function add_trick(p, id, bonus)
   local used = st.used[id] or 0
   local value = (t.base + (bonus or 0)) * STALE[used < #STALE and used + 1 or #STALE] // 100
   local again = st.inCombo[id] or 0
-  st.used[id] = used + 1
   st.inCombo[id] = again + 1
+  -- The third use of a trick in one combo adds nothing and does not keep the combo open.
+  if again >= 2 then
+    return
+  end
+  st.used[id] = used + 1
   st.sum = st.sum + value
-  if again < 2 then
-    st.count = st.count + 1
+  st.count = st.count + 1
+  if st.air then
+    st.airTrick = true
   end
   st.names[#st.names + 1] = t.label
   st.link = game.frame() + LINK + (t.busy or 0)
@@ -518,8 +525,11 @@ local function combo_frame(p)
     st.air, st.walk = false, 0
     return
   end
-  local ground = game.on_ground(p)
+  -- A glove that has its ball is never in a jump: a dribble lifts it off the ground at each bounce.
+  local held = game.has_ball(p)
   local ball = on_ball(p, x, y, z)
+  local dribble = held and not ball and not game.on_ground(p)
+  local ground = held or game.on_ground(p)
   if st.air then
     if y > st.peak then
       st.peak = y
@@ -540,16 +550,26 @@ local function combo_frame(p)
           if far >= LONG_JUMP * LONG_JUMP then
             add_trick(p, "long_jump")
           end
-          if st.count > 0 and st.link < f + LINK then
+          -- A landing keeps the combo open only after a trick in that jump.
+          if st.count > 0 and st.airTrick and st.link < f + LINK then
             st.link = f + LINK
           end
+          st.airTrick = false
         end
       end
       st.clearUntil = 0
     end
   elseif not ground and not ball then
     st.air = true
+    st.airTrick = false
     st.airStart, st.takeX, st.takeY, st.takeZ, st.peak = f, x, y, z, y
+  end
+  if dribble and scoring(p) and st.count > 0 then
+    -- A dribble keeps the combo open and uses up the same time as a walk on the ball.
+    st.walkTotal = st.walkTotal + 1
+    if st.walkTotal <= WALK_MAX then
+      st.link = f + LINK
+    end
   end
   if ball and scoring(p) then
     st.walk = st.walk + 1
@@ -776,6 +796,7 @@ local function board()
 end
 
 -- Each player's own items: the clock, the score, the special meter and a note. The screens share 32 items.
+-- The line of game.show covers the rows 42 to 68: the clock, the score and the meter sit above it, the note below.
 local function hud()
   local list = players()
   local n = #list
@@ -785,29 +806,29 @@ local function hud()
     return
   end
   if L.phase == "ready" then
-    game.hud_text(-1, 160, 60, "" .. (L.phaseEnd - f + 19) // 20, 0xFFFFFF, 3)
+    game.hud_text(-1, 160, 100, "" .. (L.phaseEnd - f + 19) // 20, 0xFFFFFF, 3)
   elseif L.phase == "run" and L.mode ~= MODE_SPELL and L.mode ~= MODE_FREE then
-    game.hud_text(-1, 160, 14, clock_text(L.phaseEnd - f), L.phaseEnd - f <= 200 and 0xFF4040 or 0xFFFFFF, 2)
+    game.hud_text(-1, 160, 12, clock_text(L.phaseEnd - f), L.phaseEnd - f <= 200 and 0xFF4040 or 0xFFFFFF, 2)
   elseif L.phase == "run" and L.mode == MODE_SPELL and L.shooter and P[L.shooter].count == 0 then
-    game.hud_text(-1, 160, 14, clock_text(L.turnEnd - f), 0xFFFFFF, 2)
+    game.hud_text(-1, 160, 12, clock_text(L.turnEnd - f), 0xFFFFFF, 2)
   elseif L.phase == "overtime" or L.phase == "results" then
-    game.hud_text(-1, 160, 14, "TIME", 0xFF4040, 2)
+    game.hud_text(-1, 160, 12, "TIME", 0xFF4040, 2)
   end
   for _, p in ipairs(list) do
     local st = P[p]
     local bar = 2 * n + 1 <= 32
-    game.hud_text(p, 160, 30, st.score .. (st.lit and not bar and " SP" or ""), st.lit and GOLD or 0xFFFFFF, 1)
+    game.hud_text(p, 160, 27, st.score .. (st.lit and not bar and " SP" or ""), st.lit and GOLD or 0xFFFFFF, 1)
     if bar then
       local w = st.special * 60 // SPECIAL_FULL
       if w > 0 then
-        game.hud_box(p, 130 + w // 2, 40, w, 4, st.lit and GOLD or 0x40A0FF, 220)
+        game.hud_box(p, 130 + w // 2, 36, w, 4, st.lit and GOLD or 0x40A0FF, 220)
       end
       if 3 * n + 1 <= 32 then
-        game.hud_box(p, 160, 40, 62, 6, 0x000000, 140)
+        game.hud_box(p, 160, 36, 62, 6, 0x000000, 140)
       end
     end
     if 4 * n + 1 <= 32 and f < st.noteEnd then
-      game.hud_text(p, 160, 54, st.note, 0xFFFFFF, 1)
+      game.hud_text(p, 160, 78, st.note, 0xFFFFFF, 1)
     end
   end
 end

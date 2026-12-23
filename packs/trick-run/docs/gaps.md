@@ -48,9 +48,38 @@ give. Each entry says what the mod does in its place. The list is ordered by how
 10. **A hook can't call most of the game.** `before_hurt` could tell the mod of a hurt at once, but a hook may not
     read a player. The mod does not use hooks.
 
+11. **Some moves are reported under another name, or not at all.** Found in tests of each move:
+    - A grab of a ledge from a jump, and the climb up from it, make no call. `on_action` gives `"climb"` only for the
+      climb back up after the glove let itself down over an edge. No test found such an edge in Atlantis 1, so
+      `LEDGE GRAB` was never started.
+    - `"frog_jump"` never came. `game.spell(p, "frog", frames)` gave `true` in 18 levels, and its timer showed, but
+      the glove stayed a glove and its jump came as `"jump"`. `FROG LEAP` was never started.
+    - B away from the ball (the glove looks for its ball) and B in the air without the ball make no call.
+    - A dribble lifts the glove at each bounce: `game.on_ground` goes off and on. For some frames after a catch or a
+      pick-up it does the same. The mod takes a glove that has its ball as standing.
+
+12. **`game.place` with the ball in the glove puts the glove somewhere else.** The glove ends between the old place
+    and the new one. A test moved a glove that held its ball, and it fell into a pit.
+
+13. **`game.show` has one place on the screen.** Its pane covers the rows 42 to 68 of 240, across the middle. The mod
+    wanted the open combo at the bottom, as the original has it. The clock, the score and the meter sit above the
+    pane, and the note below it. The pane also covers items that `game.hud_text` and `game.hud_box` draw there.
+
+14. **The ball is far from the glove at a level's start.** In Atlantis 1 it is 686 units away. A script can't bring
+    the ball to the glove. The first run of a level starts with the walk to the ball, or with the four tricks that
+    need none. `game.to_start` brings the ball along, so the later runs start with it. Before the first run it did
+    not: the call changed nothing at frames 1 and 61.
+
+15. **A fall needs more than the game gives.** The original loses a combo on a bad landing. The glove has no bad
+    landing: every move ends on its feet. The mod's falls are a hurt, a death, and a landing in the first frames
+    after a trick in the air, which flat ground does not allow. A combo is hard to lose.
+
 ## Things found in modworld
 
 - **`tools/game.sh` fails in a checkout on Windows.** It makes the folder `game` next to the file `GAME`. On a file
   system that ignores case these are one name, and `mkdir` fails. The mod was built and tested with the game's
   checkout outside the repository, and `tests/run.sh` takes the game's folder as its first argument.
-- **The test tools need Linux.** The game's test engine builds with GCC under Linux. The tapes were played under WSL.
+- **The test tools need Linux.** The game's test engine builds with GCC under Linux. The tapes were played under WSL,
+  then in a cloud container, where the rig also runs as a Windows program under Wine.
+- **`tools/run.sh` starts in level 0.** It passes no start level, and the pack's `start=10` does not apply to
+  `--host`. `sh tools/run.sh packs/trick-run --start-level 10` starts in Atlantis 1.

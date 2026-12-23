@@ -14,18 +14,18 @@ A trick is a move of the glove. Each has a value.
 
 | Trick | Value | How |
 | --- | --- | --- |
-| DRIBBLE | 60 | bounce the ball |
-| SLAP | 80 | slap |
-| DOUBLE JUMP | 100 | jump again in the air |
-| THROW | 120 | throw the ball |
-| CARTWHEEL | 150 | cartwheel |
+| DRIBBLE | 60 | with the ball: B |
+| SLAP | 80 | with the ball: hold A a moment, then let go |
+| DOUBLE JUMP | 100 | A again in the air |
+| LOB | 100 | with the ball: tap A |
+| THROW | 120 | with the ball: hold B, then let go |
+| CARTWHEEL | 150 | Z on the ground |
+| AIR SLAP | 150 | in a dribble: hold A |
+| BALL SPELL | 150 | away from the ball: hold B, then R |
 | FROG LEAP | 150 | jump as a frog |
-| LOB | 180 | lob the ball |
-| AIR SLAP | 200 | slap in the air |
-| LEDGE GRAB | 200 | climb up a ledge |
-| CATCH | 220 | catch the ball |
-| FIST SLAM | 250 | slam down from the air |
-| BALL SPELL | 300 | change the ball's form |
+| LEDGE GRAB | 200 | climb back up a ledge |
+| FIST SLAM | 250 | Z in the air |
+| CATCH | 350 | stand under a ball that comes down |
 | KNOCKOUT | 400 | knock out an enemy |
 | BALL WALK | 100, then 4 a frame | stand on the ball for half a second |
 | BIG AIR | 300 | rise 100 units above the take-off |
@@ -33,23 +33,28 @@ A trick is a move of the glove. Each has a value.
 | BIG DROP | 350 | land 140 units below the take-off |
 | GARIB LINE | 300 | take 5 garibs in one combo |
 
+The glove has no ball in a level's first run. Without it, the tricks are the cartwheel, the double jump, the fist slam and
+the ball spell.
+
 ### Combos
 
 - Tricks that follow each other make a combo. The combo is worth the sum of its tricks times the number of its
   tricks.
-- The combo is paid when the glove has been on the ground for 1.3 seconds with no new trick.
-- A walk on the ball keeps the combo open, for 6 seconds in one combo at most.
+- The combo is paid when the glove has been on the ground for 0.8 seconds with no new trick. A move that holds the
+  glove, such as a cartwheel, adds its own time.
+- A walk on the ball or a dribble keeps the combo open, for 6 seconds in one combo at most.
+- A landing keeps the combo open only after a trick in that jump.
 - A garib taken in a combo adds 25 and keeps the combo open.
-- The same trick raises the number of tricks twice in one combo. After that it adds only its value.
-- A trick is worth less each time a player uses it in a run: 100, 80, 60, 40, 25, then 15 percent.
+- The same trick counts twice in one combo. A third use adds nothing and does not keep the combo open.
+- A trick is worth less each time a player uses it in a run: 100, 75, 50, 25, then 10 percent.
 
 ### Falls
 
 A fall loses the open combo and empties the special meter. The glove is held for a moment. A fall is:
 
 - a hurt or a death
-- a touch of the ground too soon after a trick in the air: 3 frames after a double jump, 5 after an air slap. A fist
-  slam is the safe way down.
+- a touch of the ground too soon after a trick in the air: 3 frames after a double jump, 5 after an air slap. On
+  flat ground the glove stays up longer than that. It happens on a ledge or a slope.
 
 ### The special meter
 
@@ -111,7 +116,7 @@ before and after each run, with `*` for a goal reached.
 | `script.lua` | The script, written from scratch |
 | `tests/rig.c` | A test program: it plays the real game with the script and reads a tape |
 | `tests/*.tape` | The tapes: each player's buttons frame by frame, and what the script must hold then |
-| `tests/run.sh` | Builds the rig against the game's checkout and plays every tape |
+| `tests/run.sh` | Builds the rig against the game's checkout and plays every tape, on Linux and with the Windows program under Wine |
 | `docs/gaps.md` | What the script calls could not do for this mod |
 
 ## How it is tested
@@ -120,8 +125,15 @@ before and after each run, with `*` for a goal reached.
 export GLOVER_ROM=/path/to/your/rom.z64
 sh tools/game.sh
 make -C game/g64coopdx/weemitt/bruteforce BITS=64
+make -C game/g64coopdx/weemitt/bruteforce windows64   # for the Windows program; needs MinGW-w64, SDL2 for it, and Wine
 sh packs/trick-run/tests/run.sh
 ```
 
 The rig runs a host and up to 4 players in one process, over a network that delays and loses messages. Each tape
 ends with a check that the script never stopped, that no machine saw a desync, and that every hash check matched.
+With the engine for Windows, `run.sh` plays each tape again under Wine and compares what the two programs print.
+
+The tapes cover every trick but two. `LEDGE GRAB` and `FROG LEAP` were never started in a test: see `docs/gaps.md`.
+
+The places of the clock, the score, the meter and the board were checked in pictures of the window program, on Linux
+under Xvfb.

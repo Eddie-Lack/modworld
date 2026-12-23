@@ -19,8 +19,9 @@ lua local function to_garib(k) local x, y, z = game.garib(k); game.place(0, x, y
 lua tAt[172], tAt[280], tAt[430] = back, back, back
 # A hurt with a combo open.
 lua tAt[292] = function() game.hurt(0) end
-# A nearly full meter before the next paid combo, and a score just under the first goal.
-lua tAt[360] = function(st) st.special, st.score = 995, 7950; back() end
+# A nearly full meter before the next paid combo, and a score just under the first goal. The run's fourth cartwheel
+# pays 37.
+lua tAt[360] = function(st) st.special, st.score = 999, 7970; back() end
 # The letters' garibs and the secret garib, one a second.
 lua for i = 1, 5 do tAt[600 + 20 * i] = function() to_garib(L.letters[i]) end end
 lua tAt[720] = function() to_garib(L.secret) end
@@ -37,7 +38,7 @@ show 0 CARTWHEEL
 run 60
 num tScore == 150
 num tCount == 0
-# A cartwheel, a double jump and a fist slam: (120 + 100 + 250) * 3. A jump starts 32 frames after a cartwheel.
+# A cartwheel, a double jump and a fist slam: (112 + 100 + 250) * 3. A jump starts 32 frames after a cartwheel.
 tap 0 2000
 run 34
 tap 0 8000
@@ -47,21 +48,21 @@ run 8
 tap 0 2000
 run 12
 num tCount == 3
-num tSum == 470
+num tSum == 462
 show 0 CARTWHEEL + DOUBLE JUMP + FIST SLAM
 run 46
-num tScore == 1560
-num tBest == 1410
+num tScore == 1536
+num tBest == 1386
 # Frame 292: a hurt loses the open combo.
 tap 0 2000
 run 10
 num tCount == 1
 run 10
 num tCount == 0
-num tScore == 1560
+num tScore == 1536
 show 0 FALL
 run 60
-# Frame 360: the meter at 995 and the score at 7950. The next combo lights the meter and reaches SCORE.
+# Frame 360: the meter at 999 and the score at 7970. The next combo lights the meter and reaches SCORE.
 # Atlantis 1 keeps its goals in the second byte of the session's value 0.
 tap 0 2000
 run 70
