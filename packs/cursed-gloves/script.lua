@@ -36,6 +36,8 @@ local METER = 20
 local SLAP_REACH = 50             -- how far a slap reaches
 local SLAP_HARM = 20
 local SLAP_WAIT = 12              -- frames between two slaps that count
+local SLAP_CLOSE = 18             -- a glove this near is hit on any side of the slapper
+local TURN_SPEED = 1.5            -- a glove that moves this far in a frame faces the way it moves
 local SLAM_REACH = 75
 local SLAM_HARM = 40
 local SLAM_FRAMES = 60            -- a slam must land within this time
@@ -127,6 +129,7 @@ local cause = {}          -- how it went out, as the search shows it
 local doer = {}           -- the player who put it out, or nothing
 local body = {}           -- 1: the glove must first come back from its fall; 2: it is placed; 3: the body lies
 local found = {}          -- true once a body was searched
+local seen = {}           -- seen[p][b] is true once player p has searched body b
 local foundList = {}      -- the bodies in the order they were found
 local seer                -- the round's seer, or nothing
 local truesOut = 0        -- the true gloves out so far, for the charms of the cursed
@@ -140,6 +143,8 @@ local pouch = {}          -- the item a player looks at in the open pouch
 local watched = {}        -- the player an out player watches
 local lastButtons = {}
 local slapAt = {}         -- the frame of each player's last slap that counted
+local facing = {}         -- the way each glove moved last: {x, z} of length 1
+local stoodAt = {}        -- each glove's place in the frame before
 local slamUntil = {}      -- the frame until which a player's slam may land
 local ballUntil = {}      -- the frame until which a player's ball can hit
 local ballWas = {}        -- each ball's place in the frame before
@@ -363,6 +368,16 @@ local function harm(v, amount, by, how)
   end
 end
 
+-- True while player p's glove stands on the ground or on its ball on the ground. game.on_ground is false for a
+-- glove on its ball.
+local function standing(p)
+  if game.on_ground(p) then return true end
+  if not game.has_ball(p) then return false end
+  local x, y, z = game.pos(p)
+  local h = x and game.ground(x, y, z)
+  return h ~= nil and y - h < 45
+end
+
 -- A push away from a place, for a glove that was hit.
 local function knock(v, x, z, strength)
   local vx, vy, vz = game.pos(v)
@@ -426,14 +441,38 @@ put_out = function(v, by, how)
   boardDirty = true
 end
 
--- A slap by player p hits the nearest glove in reach.
+-- The game has no call for the way a glove faces. The script takes the way the glove moved last.
+local function turn(p)
+  local x, _, z = game.pos(p)
+  local was = stoodAt[p]
+  stoodAt[p] = {x, z}
+  if not was then return end
+  local dx, dz = x - was[1], z - was[2]
+  local d = math.sqrt(dx * dx + dz * dz)
+  if d >= TURN_SPEED and d < 40 then facing[p] = {dx / d, dz / d} end
+end
+
+-- A slap by player p hits the nearest glove in reach on the side the slapper faces. A glove that touches the
+-- slapper is hit on any side.
 local function slap(p)
   local f = game.frame()
   if f - (slapAt[p] or -1000) < SLAP_WAIT then return end
-  local v = nearest(p, SLAP_REACH)
-  if not v then return end
+  local x, y, z = game.pos(p)
+  if not x then return end
   slapAt[p] = f
-  local x, _, z = game.pos(p)
+  local v, best
+  for q = 0, 15 do
+    if q ~= p and alive[q] and not game.dying(q) then
+      local qx, qy, qz = game.pos(q)
+      local d = qx and dist(x, y, z, qx, qy, qz)
+      local face = facing[p]
+      if d and d <= SLAP_REACH and (not best or d < best)
+          and (d <= SLAP_CLOSE or not face or (qx - x) * face[1] + (qz - z) * face[2] >= 0) then
+        v, best = q, d
+      end
+    end
+  end
+  if not v then return end
   knock(v, x, z, 12)
   if venom[p] then
     venom[p] = nil
@@ -479,11 +518,11 @@ local function ball_frame(p)
   end
 end
 
--- The body within reach of player p, or nothing.
+-- The nearest body within reach that player p has not searched yet, or nothing.
 local function body_near(p)
   local best, bestD
   for b = 0, 15 do
-    if b ~= p and body[b] == 3 and here[b] then
+    if b ~= p and body[b] == 3 and here[b] and not (seen[p] and seen[p][b]) then
       local d = apart(p, b)
       if d and d <= BODY_REACH and (not bestD or d < bestD) then
         best, bestD = b, d
@@ -495,6 +534,8 @@ end
 
 local function search(p, b)
   local f = game.frame()
+  seen[p] = seen[p] or {}
+  seen[p][b] = true
   if not found[b] then
     found[b] = true
     foundList[#foundList + 1] = b
@@ -532,7 +573,7 @@ local function take(p, name)
   elseif name == "RADAR" then
     if radar[p] then return false end
     radar[p] = true
-    local _, d = nearest(p, nil, role[p] == "cursed")
+    local _, d = nearest(p, nil, true)
     radarShown[p] = d and meters(d) or nil
   elseif name == "ARMOR" then
     if armor[p] then return false end
@@ -580,6 +621,9 @@ local function buttons(p)
         charms[p] = charms[p] - item[2]
       end
     end
+  elseif pressed & B_BUTTON ~= 0 and not game.has_ball(p) and not game.dying(p) then
+    -- The game tells of a slap only when the glove slaps its ball. A glove without its ball slaps with B.
+    slap(p)
   elseif pressed & L_BUTTON ~= 0 and not game.dying(p) then
     local b = body_near(p)
     if b then
@@ -649,7 +693,20 @@ local function hex_count(p)
   return best
 end
 
--- The two rows at each player's own screen: the role, the points and the trust, then what the player carries.
+-- The points left in the nearest well that player p stands at, or nothing.
+local function well_left(p)
+  local x, y, z = game.pos(p)
+  local best, bestD
+  for i = 1, #wells do
+    local w = wells[i]
+    local d = x and dist(x, y, z, w[1], w[2], w[3])
+    if d and d <= WELL_REACH and (not bestD or d < bestD) then best, bestD = w[4], d end
+  end
+  return best
+end
+
+-- The two rows at each player's own screen: the role and the points, then what the player carries and what is
+-- near. The trust shows in the ready time and after the round.
 local function status(p)
   local f = game.frame()
   if phase == "wait" then return end
@@ -669,14 +726,15 @@ local function status(p)
     end
   end
   if phase == "end" then
-    game.show(p, name .. "\n" .. (winner == "cursed" and "CURSED GLOVES WIN" or "TRUE GLOVES WIN"), 10)
+    game.show(p, name .. "\n" .. (winner == "cursed" and "CURSED GLOVES WIN" or "TRUE GLOVES WIN")
+      .. "  TRUST " .. trust[p], 10)
     return
   end
   if not alive[p] then
     game.show(p, "OUT  " .. name .. (watched[p] and ("\nVIEW " .. tag(watched[p])) or ""), 10)
     return
   end
-  local row = name .. "  " .. points[p] .. " HP  TRUST " .. trust[p]
+  local row = name .. "  " .. points[p] .. " HP"
   local more
   if pouch[p] then
     local item = POUCH[role[p]][pouch[p]]
@@ -688,6 +746,8 @@ local function status(p)
     end
     local hex = hex_count(p)
     if hex then add("HEX " .. hex) end
+    local well = well_left(p)
+    if well then add("WELL " .. well) end
     if POUCH[role[p]] then add(charms[p] .. " CHARMS") end
     if venom[p] then add("VENOM") end
     if armor[p] then add("ARMOR") end
@@ -698,9 +758,10 @@ local function status(p)
 end
 
 local function clear_round()
-  role, alive, points, outAt, cause, doer, body, found = {}, {}, {}, {}, {}, {}, {}, {}
+  role, alive, points, outAt, cause, doer, body, found, seen = {}, {}, {}, {}, {}, {}, {}, {}, {}
   foundList, charms, venom, armor, radar, radarShown, trace = {}, {}, {}, {}, {}, {}, {}
   slapAt, slamUntil, ballUntil, lastHit, hazard, trustLost, percent = {}, {}, {}, {}, {}, {}, {}
+  facing, stoodAt = {}, {}
   hexes, wells, cards, banners = {}, {}, {}, {}
   seer, winner, truesOut, extra = nil, nil, 0, 0
   hudDirty, boardDirty = true, true
@@ -865,10 +926,7 @@ end
 function on_action(p, name)
   if phase ~= "play" or not alive[p] or pouch[p] then return end
   local f = game.frame()
-  if name == "slap" or name == "air_slap" then
-    slap(p)
-    ballUntil[p] = f + BALL_LIVE
-  elseif name == "throw" or name == "lob" then
+  if name == "slap" or name == "air_slap" or name == "throw" or name == "lob" then
     ballUntil[p] = f + BALL_LIVE
   elseif name == "slam" then
     slamUntil[p] = f + SLAM_FRAMES
@@ -919,15 +977,16 @@ function on_frame()
             hazard[p] = nil
           end
           if alive[p] and not game.dying(p) then
+            turn(p)
             if game.on_ground(p) then
               if slamUntil[p] then
                 if f <= slamUntil[p] and f > slamUntil[p] - SLAM_FRAMES + 2 then slam(p) end
                 if f > slamUntil[p] - SLAM_FRAMES + 2 then slamUntil[p] = nil end
               end
-              if f % 10 == 0 then
-                safeOld[p] = safe[p]
-                safe[p] = {game.pos(p)}
-              end
+            end
+            if f % 10 == 0 and standing(p) then
+              safeOld[p] = safe[p]
+              safe[p] = {game.pos(p)}
             end
             ball_frame(p)
           end
@@ -948,7 +1007,7 @@ function on_frame()
       for p = 0, 15 do
         if alive[p] then
           if radar[p] and f % RADAR_EVERY == 0 then
-            local _, d = nearest(p, nil, role[p] == "cursed")
+            local _, d = nearest(p, nil, true)
             radarShown[p] = d and meters(d) or nil
           end
           local tr = trace[p]
