@@ -44,7 +44,7 @@ shot. The others wait behind the tee.
 
 ## What the game lacked
 
-The mod is part of a stress test of the script calls. This is every gap it found.
+The mod is part of a stress test of the script calls. This is every gap it found. The game's own hearts, lives and garib count are hidden with `game.view("no_hud")`.
 
 ### Closed by a game change
 
@@ -62,40 +62,38 @@ the game at that change or later.
 
 5. **A script can't start a glove's animation.** The glove has no swing. It hops at the third press.
 6. **A script can't play a sound.** The swing, the cup and the water are silent.
-7. **A script can't hide the game's own counts.** The hearts, the lives and the garib count stay on the screen in a
-   game that has none of them. The power bar sits between them.
-8. **A script can't ask what kind of ground a place has.** The script works it out from the course's rows.
-9. **A script can't draw in the level and can't add an object.** The marker and the rings are platforms that the
+7. **A script can't ask what kind of ground a place has.** The script works it out from the course's rows.
+8. **A script can't draw in the level and can't add an object.** The marker and the rings are platforms that the
    level holds from the start. The script moves them out of sight under the course.
-10. **`game.move_platform` moves only a platform that things can touch.** A platform with `PlatNoClip` in the level
+9. **`game.move_platform` moves only a platform that things can touch.** A platform with `PlatNoClip` in the level
     file stays where it is, and the call gives `false`. So the marker and the rings are solid. That has two costs:
     - `game.ground` takes them for ground. The marker steps away each frame before the script asks for the
       ground's height under it. The flight looks for the ground under a ring.
     - A ball that bounces can hit a ring.
-11. **A script can't turn a platform.** The pack holds four ring models that face four ways. The level picks one for
+10. **A script can't turn a platform.** The pack holds four ring models that face four ways. The level picks one for
     each ring.
-12. **The game draws about 180 characters of text in a frame and drops the rest without a word.** The Three Dawns
+11. **The game draws about 180 characters of text in a frame and drops the rest without a word.** The Three Dawns
     mod found this first. Here the scorecard lost its first rows. The board now shows four players during a hole
     and five on the scorecard, and the scorecard writes each hole's strokes as one character. With more players,
     the rest are not on the screen. A scorecard needs a table call, or a higher limit.
-13. **Only `game.board` can show a player's name.** `game.hud_text` and `game.show` can't. The winner's line says
+12. **Only `game.board` can show a player's name.** `game.hud_text` and `game.show` can't. The winner's line says
     `P1 WINS`.
-14. **`game.hud_box` and `game.hud_text` stop the script on a number with a fraction.** The script rounds every
+13. **`game.hud_box` and `game.hud_text` stop the script on a number with a fraction.** The script rounds every
     coordinate.
-15. **A level pack can't name its start level.** `pack.txt` refuses `start=` with `level=`. The script calls
+14. **A level pack can't name its start level.** `pack.txt` refuses `start=` with `level=`. The script calls
     `game.pod_next(10)` from any other level.
-16. **In the window program the D-pad comes to a script as the stick** (found by the Three Dawns mod). The mod
+15. **In the window program the D-pad comes to a script as the stick** (found by the Three Dawns mod). The mod
     reads both, so either one aims and changes the club.
-17. **The script's Lua has gaps.** `math.atan`, `tostring`, `print` and `string.gsub` are missing. The script finds
+16. **The script's Lua has gaps.** `math.atan`, `tostring`, `print` and `string.gsub` are missing. The script finds
     an aim's angle by turning a guess toward the target. `docs/scripts.md` should list what is there.
-18. **`game.log` prints nothing in the test engine.** The tests read the script's globals.
-19. **A line that only reads the game can change a round.** A test line that called `game.pos(0)` each frame, and
+17. **`game.log` prints nothing in the test engine.** The tests read the script's globals.
+18. **A line that only reads the game can change a round.** A test line that called `game.pos(0)` each frame, and
     did nothing with the answer, moved later shots by a few units. Both machines still agreed with each other, with
     and without the line. The cause is not found. The reading calls put a player's state in and out of the game's
     globals, and that step may not be exact.
-20. **The level tool draws seams where a corner of the mesh has two texture coordinates.** The first course had tan
+19. **The level tool draws seams where a corner of the mesh has two texture coordinates.** The first course had tan
     lines between its bands. Now each corner has one coordinate.
-21. **modworld has no shared test program for a pack with a level.** This mod brings its own (`tests/round.c`).
+20. **modworld has no shared test program for a pack with a level.** This mod brings its own (`tests/round.c`).
 
 ## The numbers
 

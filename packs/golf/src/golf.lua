@@ -725,7 +725,6 @@ local function draw_hud()
   draw_bar()
   text(BAR_X + 22, BAR_Y - 16, c.name .. " " .. int(reach / YARD) .. "Y", 0xFFFFFF, 1)
   text(BAR_X + 92, BAR_Y - 16, "PIN " .. int(toCup / YARD) .. "Y", 0xFFE020, 1)
-  text(34, 118, "SHOT " .. (strokes[turn] + 1), 0xFFFFFF, 1)
   text(34, 128, LIE_NAMES[lie], 0x90F090, 1)
   draw_wind(34, 150)
   -- Where the club meets the ball.
@@ -1210,7 +1209,11 @@ function on_frame()
     return
   end
   local f = game.frame()
-  if f == 2 then game.set_surface("water", WATER) end
+  if f == 2 then
+    game.set_surface("water", WATER)
+    -- The game's own counts (hearts, lives, garibs) have no part in golf.
+    game.view("no_hud")
+  end
   phaseTime = phaseTime + 1
   if phase == WAIT then
     if f > 70 then
