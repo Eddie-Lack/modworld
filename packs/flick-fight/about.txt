@@ -1,0 +1,2 @@
+players=2
+A first-person match of gloves against gloves. Flick, slap and throw your ball to knock the others out. Five scenarios, with flicks and armor on pads.
