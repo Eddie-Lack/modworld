@@ -248,13 +248,15 @@ P(c, A_)
 P(c, Z_)
 U(function() return points[T.s] < 100 end, 200)
 D(function() tSlamS, tSlamT, tSlamCause = points[T.s], points[T.t[4]], lastHit[T.s] and CAUSES[lastHit[T.s][3]] or 0 end)
--- The cursed glove slaps the seer and the last true glove out. It gets points back for each.
-D(function() T.charmsWas, points[T.c] = charms[T.c], 50 end)
+-- The cursed glove slaps the seer and the last true glove out. It gets points back for each: KILL_POINTS for the seer,
+-- as in a round with more cursed gloves, and all for the true glove.
+D(function() T.charmsWas, points[T.c], tLone, lone = charms[T.c], 50, num(lone), false end)
 slaps(c, s)
-D(function() tSeerCharm, tKillPoints = charms[T.c] - T.charmsWas, points[T.c] end)
+D(function() tSeerCharm, tKillPoints = charms[T.c] - T.charmsWas, points[T.c]; points[T.c], lone = 50, true end)
 slaps(c, t(4))
 U(function() return phase == "end" end, 100)
 D(function()
+  tLonePoints = points[T.c]
   tWinner1 = winner == "cursed" and 1 or winner == "true" and 2 or 0
   tTrustMin = 1000
   for p = 0, 5 do tTrustMin = math.min(tTrustMin, trust[p]) end

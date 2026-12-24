@@ -398,11 +398,11 @@ int main(int argc, char **argv) {
              num("tFallFar"), num("tExtra2"), num("tFallCharms"));
     check(ok && num("tCard2") == 2 && num("tTrace2") == 0 && num("tFoundList2") == 1 && num("tKill") == 1 &&
               num("tFallCause") == 6 && num("tFallAlive") == 0 && num("tFallFar") < 30 && num("tExtra2") == 1200 &&
-              num("tFallCharms") == 1,
+              num("tFallCharms") == 2,
           text);
     snprintf(text, sizeof text, "HEX costs 1 charm (%d left, %d laid); a glove near it sees its count", num("tHexCharms"),
              num("tHexes"));
-    check(num("tHexCharms") == 0 && num("tHexes") == 1 && all_large(t3, "HEX "), text);
+    check(num("tHexCharms") == 1 && num("tHexes") == 1 && all_large(t3, "HEX "), text);
 
     ok = run_to_mark(6, 1500);
     snprintf(text, sizeof text,
@@ -425,9 +425,12 @@ int main(int argc, char **argv) {
           text);
     snprintf(text, sizeof text,
              "the cursed glove gets %d charm for the seer; with no true glove and no seer left the cursed win (%d); "
-             "every trust is %d; a glove put out brings a cursed glove from 50 to %d points",
-             num("tSeerCharm"), num("tWinner1"), num("tTrustMin"), num("tKillPoints"));
-    check(num("tSeerCharm") == 1 && num("tWinner1") == 1 && num("tTrustMin") == 100 && num("tKillPoints") == 90, text);
+             "every trust is %d; a glove put out brings a cursed glove from 50 to %d points, and to %d when it is alone "
+             "against five (%d)",
+             num("tSeerCharm"), num("tWinner1"), num("tTrustMin"), num("tKillPoints"), num("tLonePoints"), num("tLone"));
+    check(num("tSeerCharm") == 1 && num("tWinner1") == 1 && num("tTrustMin") == 100 && num("tKillPoints") == 90 &&
+              num("tLonePoints") == 100 && num("tLone") == 1,
+          text);
     snprintf(text, sizeof text, "CURSED {%d}", c);
     ok = all_large(t4, "CURSED GLOVES WIN") && board_has(text);
     snprintf(text, sizeof text, "SEER {%d}", s);

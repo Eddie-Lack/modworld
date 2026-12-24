@@ -16,7 +16,8 @@
 --
 -- The cursed and the seer carry charms, and spend them in the pouch (L away from a body). The cursed get a charm
 -- for every second true glove that goes out, and one for the seer. The seer gets one for each cursed glove out.
--- A cursed glove also gets KILL_POINTS back for each glove of the other side that it puts out.
+-- A cursed glove also gets KILL_POINTS back for each glove of the other side that it puts out. A round with one cursed
+-- glove against LONE_FOES or more gives it a charm for every glove that goes out, and all its points back.
 --
 -- VANISH makes a cursed glove look like an object of the level, without a name tag. A slap ends it.
 --
@@ -34,7 +35,7 @@ game.lock_exit(true)
 -- Times are in frames, 20 a second. Distances are in the game's units; a meter on the screen is 20 units.
 local MIN_PLAYERS = 2
 local END_FRAMES = 10 * 20        -- how long the board names the roles after a round
-local SETTLE = 10                 -- frames a glove must stand in the level before a round may deal roles
+local SETTLE = 10                 -- frames a glove must be in the level before a round may deal roles
 local SAFE_FRAMES = 10 * 20       -- nothing harms a glove for this long after the roles are dealt
 local POINTS = 100                -- a glove's points
 local METER = 20
@@ -44,6 +45,7 @@ local SLAP_WAIT = 20              -- frames between two slaps that count
 local SLAP_CLOSE = 18             -- a glove this near is hit on any side of the slapper
 local TURN_SPEED = 1.5            -- a glove that moves this far in a frame faces the way it moves
 local KILL_POINTS = 40            -- the points a cursed glove gets back for a glove it puts out
+local LONE_FOES = 4               -- a cursed glove alone against this many gets more for each glove it puts out
 local BOT_SIGHT = 150             -- a bot this near sees who puts a glove out
 local BOT_HUNT = 200              -- frames it then goes for that glove
 local BOT_TRACE = 160             -- frames a seer bot follows its trace
@@ -152,6 +154,7 @@ local found = {}          -- true once a body was searched
 local seen = {}           -- seen[p][b] is true once player p has searched body b
 local foundList = {}      -- the bodies in the order they were found
 local seer                -- the round's seer, or nothing
+local lone = false        -- true in a round with one cursed glove against LONE_FOES or more
 local truesOut = 0        -- the true gloves out so far, for the charms of the cursed
 local charms = {}
 local venom = {}          -- true while the next slap puts its glove out
@@ -397,7 +400,7 @@ local function board()
     end
   end
   if phase == "ready" then
-    game.board(1, "ROUND " .. round .. "   READY " .. clock(ready_frames() - (f - phaseFrom)))
+    game.board(1, "ROUND " .. round .. "   READY " .. clock(math.max(0, ready_frames() - (f - phaseFrom))))
     game.board(2, "")
     for i = 3, 8 do game.board(i, "") end
   elseif phase == "play" then
@@ -462,7 +465,7 @@ local function hud()
       text(p, 160, 122, "HEX " .. hexShown[p], COLOR.cursed, 2)
     end
     if h and here[p] then
-      if left > 1 then left = left - 1; game.hud_box(p, 160, 98, 54, 22, h[2], 220) end
+      if left > 1 then left = left - 1; game.hud_box(p, 160, 97, math.max(54, 16 + 11 * #h[1]), 24, h[2], 220) end
       text(p, 160, 102, h[1], 0xFFFFFF, 2)
     end
   end
@@ -558,7 +561,7 @@ put_out = function(v, by, how)
   game.set_out(v, true)
   burst(v, "stars")
   if by and alive[by] and role[by] == "cursed" and side(v) == 2 then
-    local more = math.min(KILL_POINTS, POINTS - points[by])
+    local more = math.min(lone and POINTS or KILL_POINTS, POINTS - points[by])
     if more > 0 then
       points[by] = points[by] + more
       show_health(by)
@@ -572,14 +575,14 @@ put_out = function(v, by, how)
   if by and by ~= v and side(by) == side(v) then
     trustLost[by] = (trustLost[by] or 0) + TRUST_OUT * TRUST_PER_HARM
   end
-  -- Charms: the cursed get one for every second true glove out, and the one who put the seer out gets one. The seer
-  -- gets one for each cursed glove out.
+  -- Charms: the cursed get one for every second true glove out, or for every one in a lone round, and the one who put
+  -- the seer out gets one. The seer gets one for each cursed glove out.
   if role[v] == "cursed" then
     if seer and alive[seer] then charms[seer] = charms[seer] + 1 end
   else
     truesOut = truesOut + 1
     for q = 0, 15 do
-      if alive[q] and role[q] == "cursed" and (truesOut % 2 == 0 or (role[v] == "seer" and q == by)) then
+      if alive[q] and role[q] == "cursed" and (lone or truesOut % 2 == 0 or (role[v] == "seer" and q == by)) then
         charms[q] = charms[q] + 1
       end
     end
@@ -997,6 +1000,7 @@ local function start_play()
     list[i], list[j] = list[j], list[i]
   end
   local cursed = math.max(1, #list // share())
+  lone = cursed == 1 and #list - cursed >= LONE_FOES
   for i = 1, #list do
     local p = list[i]
     if i <= cursed then
@@ -1100,19 +1104,22 @@ function on_leave(p)
   hudDirty, boardDirty = true, true
 end
 
+-- A fall puts a glove out. It counts for the glove that hit this one a moment before.
+local function fall_out(p)
+  local h = lastHit[p]
+  if h and game.frame() - h[2] <= PUSHED_FRAMES then
+    put_out(p, h[1], h[3])
+  else
+    put_out(p, nil, "FALL")
+  end
+  body[p] = 1
+end
+
 function on_death(p)
   if phase ~= "play" or not role[p] then return end
   if alive[p] then
     -- In the safe time a glove that falls comes back.
-    if safe_time() then return end
-    -- A fall. It counts for the glove that hit this one a moment before.
-    local h = lastHit[p]
-    if h and game.frame() - h[2] <= PUSHED_FRAMES then
-      put_out(p, h[1], h[3])
-    else
-      put_out(p, nil, "FALL")
-    end
-    body[p] = 1
+    if not safe_time() then fall_out(p) end
   elseif body[p] == 3 then
     -- A body that fell lies again at its last place on the ground.
     game.clone(p)
@@ -1138,7 +1145,7 @@ local BOT_CHASE = 300             -- frames a bot goes for gloves and bodies tha
 local BOT_REST = 160              -- frames it then wanders
 local BOT_DROP = 120              -- ground this far below a bot is an edge
 local BOT_HEX = 150               -- a bot keeps this far from a hex
-local BOT_CLEAR = 160             -- a bot opens its pouch with no glove this near
+local BOT_CLEAR = 160             -- after the safe time, a bot opens its pouch with no glove this near
 local BOT_STUCK = 30              -- a bot that stays in place this long goes round, or presses A when it has no goal
 
 -- The nearest glove of the other side for a cursed bot, or nothing.
@@ -1228,7 +1235,7 @@ local function bot_go(p, x, z, press)
   local px, py, pz = game.pos(p)
   local dx, dz = x - px, z - pz
   local d = math.sqrt(dx * dx + dz * dz)
-  if d > 1 and game.on_ground(p) then
+  if d > 1 and standing(p) then
     dx, dz = dx / d, dz / d
     for i = 0, 7 do
       -- The straight way, then ways that turn more and more, to one side and the other.
@@ -1287,6 +1294,12 @@ local function bot_play(p)
     game.press(p, press)
     return
   end
+  -- Over an edge: back to its last place on the ground.
+  local under = game.ground(px, py, pz)
+  if safe[p] and (not under or under < py - BOT_DROP) then
+    game.walk(p, safe[p][1], safe[p][3], 0)
+    return
+  end
   local fx, fz = bot_fear(p, f, px, py, pz)
   if fx then
     bot_walk(p, px + (px - fx) * 4 + 1, pz + (pz - fz) * 4, 0)
@@ -1303,8 +1316,8 @@ local function bot_play(p)
     if (f + p) % 10 == 0 or not mind.goal[p] or not alive[mind.goal[p]] then mind.goal[p] = bot_prey(p) end
     v = mind.goal[p]
   end
-  if POUCH[role[p]] and charms[p] > 0 and (f + p * 7) % 40 == 0 and not (hit and f - hit[2] < 200)
-      and not nearest(p, BOT_CLEAR) and game.on_ground(p) and not body_near(p) then
+  if POUCH[role[p]] and charms[p] > 0 and (f + p * 7) % 10 == 0 and not (hit and f - hit[2] < 200)
+      and not nearest(p, safe_time() and SLAP_REACH or BOT_CLEAR) and game.on_ground(p) and not body_near(p) then
     mind.item[p] = bot_choice(p)
     if mind.item[p] then
       game.press(p, L_BUTTON)
@@ -1348,7 +1361,7 @@ local function bot_play(p)
     elseif tap then
       press = game.has_ball(p) and (f + p) % 16 == 0 and A_BUTTON or B_BUTTON
     end
-    game.walk(p, x, z, press)
+    bot_go(p, x, z, press)
   elseif not v and d <= BODY_REACH then
     game.walk(p, x, z, tap and L_BUTTON or 0)
   else
@@ -1413,10 +1426,11 @@ function on_frame()
   local t = f - phaseFrom
   if phase == "ready" then
     if t >= ready_frames() then
-      -- The roles wait for every glove to stand in the level.
+      -- The roles wait for every glove to be in the level. A glove that falls gets its role on the way: the safe time
+      -- covers its fall.
       local ready = true
       for p = 0, 15 do
-        if here[p] and (restart[p] or game.dying(p) or f - (joined[p] or f) < SETTLE) then ready = false end
+        if here[p] and (restart[p] or f - (joined[p] or f) < SETTLE) then ready = false end
       end
       if ready then start_play() end
     end
@@ -1425,7 +1439,13 @@ function on_frame()
       if here[p] and role[p] then
         if alive[p] then
           if hazard[p] then
-            harm(p, hazard[p], nil, "HAZARD")
+            -- Below the level's edge the game hurts a glove in every frame of its fall.
+            local x, y, z = game.pos(p)
+            if hazard[p] >= points[p] and not safe_time() and x and not game.ground(x, y, z) then
+              fall_out(p)
+            else
+              harm(p, hazard[p], nil, "HAZARD")
+            end
             hazard[p] = nil
           end
           if alive[p] then
