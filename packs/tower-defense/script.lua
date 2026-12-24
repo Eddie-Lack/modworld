@@ -921,6 +921,105 @@ local function draw()
   end
 end
 
+---- The computer's players (the Debug menu's Bots). A bot takes its element picks. Then it walks to the free place
+-- that covers the most of the path and builds there, or walks to one of its towers and upgrades it. Each bot takes
+-- another of the best places.
+
+local bots = {}
+
+local function botPlace(p)
+  local x, _, z = game.pos(p)
+  local found = {}
+  for gx = -BOUNDS_X + GRID, BOUNDS_X - GRID, GRID do
+    for gz = -BOUNDS_Z + GRID, BOUNDS_Z - GRID, GRID do
+      local d2 = pathDistance2(gx, gz)
+      if d2 >= PATH_CLEAR * PATH_CLEAR and d2 < 50 * 50 and not towerAt(gx, gz, TOWER_CLEAR) then
+        local cover = 0
+        for d = 0, G.length, 40 do
+          local px, pz = along(d)
+          if (px - gx) ^ 2 + (pz - gz) ^ 2 < 60 * 60 then
+            cover = cover + 1
+          end
+        end
+        found[#found + 1] = {x = gx, z = gz, score = cover * 1000 - int(((gx - x) ^ 2 + (gz - z) ^ 2) ^ 0.5)}
+      end
+    end
+  end
+  table.sort(found, function(a, b)
+    if a.score ~= b.score then
+      return a.score > b.score
+    end
+    if a.x ~= b.x then
+      return a.x < b.x
+    end
+    return a.z < b.z
+  end)
+  return found[math.min(p % 4 + 1, #found)]
+end
+
+local function botGoal(p, s)
+  -- An upgrade that the gold pays for comes first, every second time.
+  if (#towers + p) % 2 == 0 then
+    for _, t in ipairs(towers) do
+      local def = TOWERS[t.kind]
+      if t.owner == p and t.level < 3 and (def.element == 0 or s.levels[def.element] > t.level)
+         and s.gold >= def[t.level + 1].cost then
+        return {x = t.x, z = t.z, tower = t}
+      end
+    end
+  end
+  if mayBuild(s, s.choice) and G.builds > 0 and s.gold >= TOWERS[s.choice][1].cost then
+    return botPlace(p)
+  end
+end
+
+local function botFrame(f)
+  for p = 0, 15 do
+    local s = players[p]
+    if s and game.has_player(p) and game.bot(p) then
+      local b = bots[p] or {tap = 0}
+      bots[p] = b
+      local playing = G.phase == "build" or G.phase == "wave"
+      if not playing then
+        b.goal, b.tap = nil, 0
+        game.press(p)
+      elseif s.picks > 0 then
+        game.press(p, (f + p) % 4 == 0 and L or 0)
+      elseif b.tap > 0 then
+        -- L held for two frames and let go: a build or an upgrade.
+        b.tap = b.tap - 1
+        game.press(p, b.tap > 0 and L or 0)
+        if b.tap == 0 then
+          b.goal = nil
+        end
+      else
+        if b.goal and b.goal.tower == nil and towerAt(b.goal.x, b.goal.z, TOWER_CLEAR) then
+          b.goal = nil
+        end
+        if not b.goal and (f + p * 7) % 20 == 0 then
+          b.goal = botGoal(p, s)
+          -- Another kind of tower now and then.
+          if not b.goal and (f + p * 7) % 200 == 0 then
+            b.cycle = true
+          end
+        end
+        local x, _, z = game.pos(p)
+        if b.cycle then
+          b.cycle = nil
+          game.press(p, R)
+        elseif not b.goal then
+          game.press(p)
+        elseif (b.goal.x - x) ^ 2 + (b.goal.z - z) ^ 2 < 5 * 5 then
+          b.tap = 3
+          game.press(p, L)
+        else
+          game.walk(p, b.goal.x, b.goal.z)
+        end
+      end
+    end
+  end
+end
+
 ---- The game's calls
 
 function on_join(p)
@@ -989,6 +1088,7 @@ function on_frame()
       buttons(p)
     end
   end
+  botFrame(f)
   if G.phase == "build" then
     moveScouts()
     if f >= G.timer then
