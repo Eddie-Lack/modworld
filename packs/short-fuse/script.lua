@@ -518,6 +518,7 @@ local function playerFrame(p, pl)
     end
   end
 
+  local remote = false
   local held = pl.held
   if held then
     held.x, held.y, held.z = x, y + 24 + 3 * held.pumps, z
@@ -560,11 +561,13 @@ local function playerFrame(p, pl)
         best.holder = p
         best.inside = {}
         pl.held = best
+      else
+        remote = true
       end
     end
   end
 
-  if pressed & L ~= 0 then
+  if remote or pressed & L ~= 0 then
     for _, b in ipairs(bombs) do
       if b.owner == p and b.remote and b.state == REST then b.fuse = 0 end
     end
@@ -875,7 +878,7 @@ local function arenaStart()
   game.legend(2, "[R] LIFT")
   game.legend(3, "[R] PUMP")
   game.legend(4, "[B] THROW")
-  game.legend(5, "[L] REMOTE")
+  game.legend(5, "[R] REMOTE")
   nextItem = GO + 100
 end
 
@@ -944,7 +947,7 @@ local function botFrame()
               if d < 140 * 140 then tx, tz = it.x, it.z end
             end
             if tap and (f + p * 11) % 90 < 3 then buttons = R end
-            if pl.remote and (f + p * 3) % 50 == 0 then buttons = L end
+            if pl.remote and (f + p * 3) % 50 == 0 then buttons = R end
           end
           if tx then game.walk(p, tx, tz, buttons) else game.press(p, buttons) end
         end
@@ -1113,7 +1116,7 @@ function on_start()
     game.legend(2, "[R] LIFT")
     game.legend(3, "[R] PUMP")
     game.legend(4, "[B] THROW")
-    game.legend(5, "[L] REMOTE")
+    game.legend(5, "[R] REMOTE")
   end
 end
 

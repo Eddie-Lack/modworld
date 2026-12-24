@@ -1,8 +1,8 @@
 -- The items: each gives its effect, a blast burns an item, a heart takes one hit, a curse passes on a touch, and a
--- remote bomb waits for L.
+-- remote bomb waits for R.
 -- input 0 172 173 4000
 -- input 0 232 233 4000
--- input 0 262 263 0020
+-- input 0 262 263 0010
 -- input 1 232 233 4000
 local n0
 drive(function(f)
@@ -62,5 +62,5 @@ end, function(f)
     check(#bombs == 1 and bombs[1].remote and bombs[1].fuse > 0, "the remote bomb waits")
     P[1].curse = nil
   end
-  if f == 268 then check(#bombs == 0 and sf_blasts == 2, "L set it off") end
+  if f == 268 then check(#bombs == 0 and sf_blasts == 2, "R set it off") end
 end)

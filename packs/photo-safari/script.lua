@@ -45,7 +45,7 @@ local ITEM_SCORE = {3000, 8000, 15000}
 local ITEM_NAME = {"BAIT", "POPPER", "WHISTLE"}
 
 -- Buttons, as game.buttons gives them.
-local A, B, Z, L, R, C_DOWN = 0x8000, 0x4000, 0x2000, 0x0020, 0x0010, 0x0004
+local A, B, Z, L, R, C_UP, C_DOWN = 0x8000, 0x4000, 0x2000, 0x0020, 0x0010, 0x0008, 0x0004
 
 -- Numbers of the ride and the camera.
 local OPENING = 60       -- frames before the menu shows, while the level's opening runs
@@ -762,7 +762,7 @@ local function startRide()
   setMode("count")
   local lines = {"[Z] CAMERA", itemOpen(1) and "[A] PICTURE [B] THROW" or "[A] PICTURE"}
   if itemOpen(2) or itemOpen(3) then
-    lines[#lines + 1] = (itemOpen(2) and "[R] ITEM " or "") .. (itemOpen(3) and "[L] WHISTLE" or "")
+    lines[#lines + 1] = (itemOpen(2) and "[R] ITEM " or "") .. (itemOpen(3) and "[CU] WHISTLE" or "")
   end
   lines[#lines + 1] = "[CD] AHEAD"
   legend(lines)
@@ -942,7 +942,7 @@ local function botRide(p, s, ex, ey, ez, v, f)
   if buttons == 0 and (f + p * 60) % 240 == 0 then
     buttons = B
   elseif buttons == 0 and (f + p * 60) % 240 == 120 then
-    buttons = L
+    buttons = C_UP
   end
   game.press(p, buttons, sx, sy)
 end
@@ -1038,7 +1038,7 @@ local function ridePlayer(p, s, dist, f)
     if pressed(p, s, R) and s.item > 0 then
       nextItem(s)
     end
-    if pressed(p, s, L) and itemOpen(3) and s.wait == 0 then
+    if (pressed(p, s, C_UP) or pressed(p, s, L)) and itemOpen(3) and s.wait == 0 then
       s.wait = 100
       whistled = true
       for _, c in pairs(creatures) do

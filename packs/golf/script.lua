@@ -807,15 +807,15 @@ end
 
 local function legend_for(p)
   game.legend(1, "[A] SWING")
-  game.legend(2, "[DL] [DR] AIM")
-  game.legend(3, "[DU] [DD] CLUB")
+  game.legend(2, "STICK  AIM")
+  game.legend(3, "STICK  CLUB")
   game.legend(4, "[Z] SPIN")
   game.legend(5, "[R] AIM SLOWLY")
   game.legend(6, "[B] RESET")
-  -- The legend shows while the player whose shot it is holds L, with the view from above.
+  -- The legend shows while the player whose shot it is holds C-up or L, with the view from above.
   for q = 0, 15 do
     if game.has_player(q) then
-      game.legend_show(q, q == p and phase == AIM and ((game.buttons(q) or 0) & L) ~= 0)
+      game.legend_show(q, q == p and phase == AIM and ((game.buttons(q) or 0) & (CU | L)) ~= 0)
     end
   end
 end
@@ -1056,8 +1056,8 @@ local function phase_aim()
     else
       holdTime = 0
     end
-    local up = sy > 50 or (b & (DU | CU)) ~= 0
-    local down = sy < -50 or (b & (DD | CD)) ~= 0
+    local up = sy > 50 or (b & DU) ~= 0
+    local down = sy < -50 or (b & DD) ~= 0
     if up and not stickHeld then club = max(1, club - 1) end
     if down and not stickHeld then club = min(PUTTER, club + 1) end
     stickHeld = up or down
@@ -1074,7 +1074,7 @@ local function phase_aim()
   local c = CLUBS[club]
   local lie = lie_of(p)
   local ease = (phaseTime < 2) and 1 or 0.35
-  if (b & L) ~= 0 then
+  if (b & (CU | L)) ~= 0 then
     -- From above, with the way of the shot up the screen.
     local mx, mz = (x + h.cup[1]) / 2, (z + h.cup[3]) / 2
     local far = max(dist2(x, z, h.cup[1], h.cup[3]), 240)

@@ -37,6 +37,7 @@ enum { ATLANTIS1 = 10, CARNIVAL1 = 15 };
 #define Z 0x2000
 #define B 0x4000
 #define L 0x0020
+#define C_UP 0x0008
 #define R 0x0010
 
 typedef struct {
@@ -289,7 +290,7 @@ static const press ridePlan[] = {
     {0, 300, 302, A | Z, 0},  {1, 305, 307, A | Z, 0},
     {0, 320, 322, R | Z, 0},  {0, 330, 332, B | Z, 0}, /* the popper */
     {0, 350, 352, A | Z, 0},  {1, 356, 358, A | Z, 0},
-    {0, 380, 382, L | Z, 0},                      /* the whistle */
+    {0, 380, 382, C_UP | Z, 0},                   /* the whistle */
     {0, 395, 397, A | Z, 0},  {1, 400, 402, A | Z, 0}, {0, 430, 432, A | Z, 0},
     {0, 440, 455, 0, 80},                         /* player 0 turns the camera to the right */
 };

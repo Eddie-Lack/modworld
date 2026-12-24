@@ -78,6 +78,10 @@ local TRUST_PER_HARM = 5          -- one point of trust lost for this many point
 
 local L_BUTTON, A_BUTTON, B_BUTTON = 0x0020, 0x8000, 0x4000
 local NEXT_BUTTON, PREV_BUTTON = 0x0100, 0x0200  -- D-Right, D-Left
+local Z_BUTTON, R_BUTTON = 0x2000, 0x0010
+local Z_HOLD = 10                 -- frames of Z held that search a body or open the pouch
+local STICK_REST = 12             -- the stick counts as at rest below this
+local zHeld = {}
 
 local COLOR = {["true"] = 0x40E060, cursed = 0xFF4040, seer = 0x40A0FF}
 local ROLE_NAME = {["true"] = "TRUE", cursed = "CURSED", seer = "SEER"}
@@ -601,6 +605,13 @@ local function buttons(p)
   local b = game.buttons(p) or 0
   local pressed = b & ~(lastButtons[p] or 0)
   lastButtons[p] = b
+  -- Z held with the stick at rest counts as L for a glove without its ball.
+  local sx, sy = game.stick(p)
+  sx, sy = sx or 0, sy or 0
+  local rest = sx * sx + sy * sy < STICK_REST * STICK_REST
+  local z = b & Z_BUTTON ~= 0 and rest and not game.has_ball(p) and (zHeld[p] or 0) + 1 or 0
+  zHeld[p] = z
+  if z == Z_HOLD then pressed = pressed | L_BUTTON end
   if phase ~= "play" or not role[p] then return end
   if not alive[p] then
     if pressed & A_BUTTON ~= 0 and body[p] == 3 then watch_next(p) end
@@ -612,7 +623,7 @@ local function buttons(p)
       pouch[p] = nil
       game.freeze(p, false)
       game.legend_show(p, false)
-    elseif pressed & NEXT_BUTTON ~= 0 then
+    elseif pressed & (R_BUTTON | NEXT_BUTTON) ~= 0 then
       pouch[p] = pouch[p] % #items + 1
     elseif pressed & PREV_BUTTON ~= 0 then
       pouch[p] = (pouch[p] - 2) % #items + 1
@@ -872,8 +883,8 @@ function on_start()
   for k = 0, (game.enemy_count() or 0) - 1 do
     game.remove_enemy(k)
   end
-  game.legend(1, "[L]  SEARCH OR POUCH")
-  game.legend(2, "[DL] [DR]  PICK")
+  game.legend(1, "HOLD [Z]  SEARCH OR POUCH")
+  game.legend(2, "[R]  PICK")
   game.legend(3, "[A]  TAKE OR NEXT VIEW")
   game.legend(4, "[B]  CLOSE")
 end
