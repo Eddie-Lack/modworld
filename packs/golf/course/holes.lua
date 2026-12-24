@@ -1,5 +1,5 @@
 -- Made by course/make_course.py. Do not change these rows by hand.
-local CELL, WATER, CUP_RADIUS, CUP_DEPTH = 20, 0, 13, 16
+local WATER, CUP_RADIUS, CUP_DEPTH = 0, 13, 16
 local MARK, MARK_OFF = 90, {0, 13, 0}
 local HOLES = {
   {par = 4, half = 62,
