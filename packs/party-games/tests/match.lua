@@ -41,22 +41,31 @@ function test_before(T)
       end
     end
   elseif n == 7 then
-    -- Player 0 jumps to the far side of the ring when a hunter comes near. The others stand.
+    -- Player 0 jumps away from a near hunter, to the place in the ring farthest from every hunter. The others stand.
     local x, y, z = game.pos(0)
+    local near = false
     for k = 0, 3 do
       local hx, hy, hz = game.hunter_pos(k)
-      if hx and alive[0] then
-        local dx, dz = hx - x, hz - z
-        if dx * dx + dz * dz < 110 * 110 then
-          local mx, mz = hx - CX, hz - CZ
-          local d = math.sqrt(mx * mx + mz * mz)
-          if d < 1 then
-            mx, mz, d = 1, 0, 1
+      if hx and alive[0] and (hx - x) ^ 2 + (hz - z) ^ 2 < 110 * 110 then
+        near = true
+      end
+    end
+    if near then
+      local best, bx, bz = -1, x, z
+      for i = 0, 15 do
+        local cx, cz = CX + 170 * math.cos(i * TAU / 16), CZ + 170 * math.sin(i * TAU / 16)
+        local least = 1e9
+        for k = 0, 3 do
+          local hx, hy, hz = game.hunter_pos(k)
+          if hx then
+            least = math.min(least, (hx - cx) ^ 2 + (hz - cz) ^ 2)
           end
-          x, z = CX - mx / d * 170, CZ - mz / d * 170
-          game.place(0, x, GY, z)
+        end
+        if least > best then
+          best, bx, bz = least, cx, cz
         end
       end
+      game.place(0, bx, GY, bz)
     end
   elseif n == 10 then
     -- The runners go to the giant, one after another.
