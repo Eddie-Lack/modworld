@@ -74,7 +74,7 @@ local MINES = {
   arm = 30,
   trip = 48,
   blast = 150,
-  hurt = 130,
+  hurt = 135,                     -- with the 10 of blast more than 100 for a glove that trips it
   each = 4,                       -- a glove's mines in the arena at once
   sunk = 15,                      -- an armed mine sits this deep in the ground: no pad's item does
 }
@@ -550,7 +550,8 @@ end
 
 local next_flick
 
--- Player p lets go of the garib or the crystal. It lies where p is, or goes home with atHome.
+-- Player p lets go of the garib or the crystal. It lies where p is. With atHome the garib goes home, and the crystal goes
+-- to the spawn point farthest from p.
 local function drop_token(p, atHome)
   if not token or token.holder ~= p then return end
   token.holder = nil
@@ -563,6 +564,14 @@ local function drop_token(p, atHome)
   else
     token.state = "home"
     token.x, token.y, token.z = home.x, home.y, home.z
+    local far = -1
+    for n = 1, x and token.what == "crystal" and #spawns or 0 do
+      local at = spawns[n]
+      local d = (at[1] - x) ^ 2 + (at[3] - z) ^ 2
+      if d > far and not at.bad then
+        token.x, token.y, token.z, far = at[1], at[2], at[3], d
+      end
+    end
   end
   take_away(token.k)
   token.k = put(token.what, token.x, token.y, token.z, true)
@@ -908,6 +917,7 @@ end
 
 local function set_out(p, on)
   game.set_out(p, on)
+  if game.hide_name then game.hide_name(p, on) end
   if not on then
     game.camera(p)
     S[p].eye = nil
@@ -1272,7 +1282,7 @@ local function run_player(p)
         if s.spare[MINE] > 0 then lay_mine(p) end
       elseif w.clip == 0 or s.clip[n] > 0 then
         shoot(p, n)
-        -- The crystal goes home with its last shot.
+        -- The crystal leaves with its last shot.
         if n == SHARD and s.has[SHARD] and is_dry(s) then drop_token(p, true) end
       end
     end
@@ -1462,7 +1472,8 @@ local function status_of(p, big)
   local gap = big and " " or "  "
   local text = big and "YOU " .. (rules.scenario == KEEPER and clock(s.held) or s.score) .. "  " or ""
   if s.state ~= "alive" then return s.state == "dead" and phase == "play" and text .. "KO" or "" end
-  text = text .. "HP " .. int(s.hp) .. gap .. "AR " .. int(s.ar) .. gap
+  -- Rounded up: a glove in play never shows HP 0.
+  text = text .. "HP " .. math.ceil(s.hp) .. gap .. "AR " .. int(s.ar) .. gap
   if token and token.what == "garib" and token.holder == p then
     return text .. "LUCKY GARIB"
   end
