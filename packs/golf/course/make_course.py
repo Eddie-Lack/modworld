@@ -36,6 +36,9 @@ BEACH = 45.0
 # The cup: a pit in the green.
 CUP_RADIUS = 13.0
 CUP_DEPTH = 16.0
+# A pond's bank rises from an oval POND_LOW times the pond's size to one POND_HIGH times it. Rough lines the pond up to
+# POND_EDGE times its size.
+POND_LOW, POND_HIGH, POND_EDGE = 0.9, 1.12, 1.25
 # The platforms' tags, by which the script finds them: the flag of hole k is PIN + k, and ring j of the course is
 # RING + j. The aim marker has MARK.
 PIN, MARK, RING = 100, 90, 150
@@ -176,7 +179,7 @@ def height(x, z):
         for b in h["bunkers"]:
             hgt -= 6.0 * smooth((1.15 - oval(x, z, b)) / 0.5)
         for p in h["ponds"]:
-            w = smooth((1.25 - oval(x, z, p)) / 0.45)
+            w = smooth((POND_HIGH - oval(x, z, p)) / (POND_HIGH - POND_LOW))
             hgt += w * (SHORE - 3.0 - hgt)
     e = edge(x, z)
     w = smooth(-e / BEACH)
@@ -191,6 +194,8 @@ def shade(x, z):
         green = max(green, clamp(0.5 - oval_edge(x, z, h["green"]) / CELL, 0.0, 1.0))
         t = max(abs(x - h["tee"][0]), abs(z - h["tee"][1])) - 30.0
         tee = max(tee, clamp(0.5 - t / CELL, 0.0, 1.0))
+        for p in h["ponds"]:
+            fair = min(fair, clamp(0.5 + oval_edge(x, z, p) / CELL - (POND_EDGE - 1.0) * min(p[2], p[3]) / CELL, 0.0, 1.0))
         for b in h["bunkers"]:
             sand = max(sand, clamp(0.5 - oval_edge(x, z, b) / CELL, 0.0, 1.0))
     u = U_ROUGH + 0.25 * max(fair, green, tee) + 0.25 * green
@@ -469,13 +474,17 @@ def box(mesh, material, lo, hi):
 
 
 def pin_mesh():
-    """A pole 70 units high with a flag at its top. Its foot is at the origin."""
+    """A pole 70 units high with a flag at its top. Its foot is at the origin. The game draws points at whole numbers
+    from the middle of the model's box, so every corner and the middle are whole numbers. The flag is thick at the pole,
+    and shows from its end too."""
     mesh = Mesh()
-    box(mesh, 0, (-0.8, -CUP_DEPTH, -0.8), (0.8, 70.0, 0.8))
+    box(mesh, 0, (-1.0, -CUP_DEPTH, -1.0), (1.0, 70.0, 1.0))
     t = ((0.0, 0.0), (1.0, 0.5), (0.0, 1.0))
-    a, b, c = (0.8, 70.0, 0.0), (0.8, 54.0, 0.0), (24.0, 62.0, 0.0)
-    mesh.tri(1, a, b, c, *t)
-    mesh.tri(1, a, c, b, t[0], t[2], t[1])
+    top, low, left, right, tip = ((1.0, 70.0, 0.0), (1.0, 52.0, 0.0), (1.0, 61.0, -5.0), (1.0, 61.0, 5.0),
+                                  (27.0, 61.0, 0.0))
+    for a, b in ((top, right), (right, low), (low, left), (left, top)):
+        mesh.tri(1, a, b, tip, *t)
+        mesh.tri(1, b, a, (1.0, 61.0, 0.0), *t)
     return mesh
 
 
@@ -551,8 +560,8 @@ def write_lua():
     mark = mark_mesh()
     off = [(min(p[a] for p in mark.pos) + max(p[a] for p in mark.pos)) / 2 for a in range(3)]
     lines = ["-- Made by course/make_course.py. Do not change these rows by hand.",
-             "local WATER, CUP_RADIUS, CUP_DEPTH = %s, %s, %s" % (
-                 lua_number(WATER), lua_number(CUP_RADIUS), lua_number(CUP_DEPTH)),
+             "local WATER, CUP_RADIUS, CUP_DEPTH, POND_EDGE = %s, %s, %s, %s" % (
+                 lua_number(WATER), lua_number(CUP_RADIUS), lua_number(CUP_DEPTH), lua_number(POND_EDGE)),
              "local MARK, MARK_OFF = %d, %s" % (MARK, lua_list(off)),
              "local HOLES = {"]
     ring = 0

@@ -1,5 +1,5 @@
 -- Made by course/make_course.py. Do not change these rows by hand.
-local WATER, CUP_RADIUS, CUP_DEPTH = 0, 13, 16
+local WATER, CUP_RADIUS, CUP_DEPTH, POND_EDGE = 0, 13, 16, 1.25
 local MARK, MARK_OFF = 90, {0, 13, 0}
 local HOLES = {
   {par = 4, half = 62,
@@ -132,6 +132,10 @@ local A, B, Z, L, R = 0x8000, 0x4000, 0x2000, 0x0020, 0x0010
 local DU, DD, DL, DR = 0x0800, 0x0400, 0x0200, 0x0100
 local CU, CL, CR = 0x0008, 0x0002, 0x0001
 
+-- Each player's color: their ball, their square on the board and their ball on the map. The ball's own picture is red
+-- and yellow and the color dims it, so a ball can't be blue, pink or white.
+local COLORS = {[0] = 0xFFFF40, 0xFF3010, 0x40FF40, 0x404040, 0xFF9010, 0x905010, 0xB0FF20, 0x108010}
+
 -- Formats.
 local STROKE, MATCH, SKINS, RINGS = 0, 1, 2, 3
 local FORMAT_NAMES = {[0] = "STROKE PLAY", "MATCH PLAY", "SKINS", "RING SHOT"}
@@ -174,7 +178,9 @@ local clock = 0                -- frames left on the shot clock
 local plat = {}                -- the level's platforms by tag
 local puttReach = 40           -- how far a full putt of this turn rolls
 local cupRun = 0               -- the ball at the cup: 1 while it rolls over it, 2 while it drops in
-local wet = false              -- true while the ball lies in the water, until the next turn
+local wet = nil                -- where the ball lies in the water, {x, z}, until the next turn
+local wetCam = nil             -- where the camera sees it from
+local rows = {}                -- the players on the board, from the top
 local botShot = nil            -- the plan of the computer's player whose turn it is
 local cam = {0, 100, -100, 0, 0, 0}
 local matchOver = false
@@ -236,6 +242,10 @@ local function ground_kind(x, z)
             local a, b = h.line[i], h.line[i + 1]
             if seg_dist(x, z, a[1], a[2], b[1], b[2]) < h.half then kind = FAIRWAY end
           end
+          -- Rough lines a pond.
+          for i = 1, #h.ponds do
+            if kind == FAIRWAY and oval(x, z, h.ponds[i]) < POND_EDGE then kind = ROUGH end
+          end
         end
       end
     end
@@ -259,6 +269,15 @@ local function each_player(f)
     local p = order[i]
     if inRound[p] and game.has_player(p) then f(p) end
   end
+end
+
+-- The sparks and sounds came with version 4 of the script's calls. An older game plays without them.
+local function effect(kind, x, y, z)
+  if game.effect then game.effect(kind, x, y, z) end
+end
+
+local function sound(kind)
+  if game.sound then game.sound(-1, kind) end
 end
 
 local function show_all(text, frames)
@@ -349,6 +368,19 @@ local function read_options()
   firstHole = game.option(4, "FIRST HOLE", 1, 1, 9, 1)
 end
 
+-- With two players or more, each ball has its player's color.
+local function tint_balls()
+  local n = 0
+  for p = 0, 15 do
+    if inRound[p] and game.has_player(p) then n = n + 1 end
+  end
+  for p = 0, 15 do
+    if game.has_player(p) then
+      if n > 1 then game.tint_ball(p, COLORS[p % 8]) else game.tint_ball(p) end
+    end
+  end
+end
+
 local function set_phase(p)
   phase, phaseTime = p, 0
 end
@@ -392,7 +424,7 @@ local function start_hole()
     windA = game.random() * 6.2832
     windS = game.random(0, windMax * 5)
   end
-  turn, wet = -1, false
+  turn, wet = -1, nil
   set_phase(INTRO)
   place_rings()
   hide_mark()
@@ -409,6 +441,8 @@ local function start_round()
   find_platforms()
   game.ball_forms(1)
   game.pause_row("checkpoint", false)
+  tint_balls()
+  show_all("", 1)
   start_hole()
 end
 
@@ -495,7 +529,7 @@ end
 
 local function start_turn(p)
   turn = p
-  wet = false
+  wet = nil
   shotFrom = {ball_place_of(p)}
   local cup = HOLES[hole].cup
   local way = dist2(shotFrom[1], shotFrom[3], cup[1], cup[3])
@@ -598,26 +632,35 @@ end
 
 -- ---- The board
 
+-- A player's count in the formats that have one. In ring shot it stands beside the holes played.
+local function count_text(p)
+  local n = points[p]
+  if format == RINGS then return n .. "/" .. played .. " HOLES" end
+  return n .. ((format == SKINS) and " SKIN" or " HOLE") .. ((n == 1) and "" or "S")
+end
+
 -- The game draws about 180 characters of text in a frame and drops the rest. So the board shows four players
 -- while a hole is played and five on the scorecard, and the scorecard writes each hole's strokes as one character.
+-- A player has one number while a hole is played: the format's count, or the strokes to par. In match play and skins
+-- their strokes on the hole follow.
 local function board_play()
   local h = HOLES[hole]
-  game.board(1, "HOLE " .. (played + 1) .. "/" .. holesN .. " PAR " .. h.par .. " " ..
+  -- The hole's banner lies over the first line.
+  game.board(1, (phase == INTRO) and "" or "HOLE " .. (played + 1) .. "/" .. holesN .. " PAR " .. h.par .. " " ..
     int(hole_length(h) / YARD) .. "Y" .. ((format == SKINS) and ("  SKINS " .. pot) or ""))
   local list = ranking()
   -- The player whose shot it is always has a row.
   for i = 5, #list do
     if list[i] == turn then list[4] = turn end
   end
+  rows = {}
   for i = 1, 7 do
     local p = list[i]
     if p and i <= 4 then
+      rows[i] = p
       local sum, par = total(p)
-      local text = "{" .. p .. "} " .. rel_text(sum - par)
-      -- In the formats with a count, the count comes first.
-      if format ~= STROKE then text = points[p] .. " " .. text end
-      if strokes[p] and strokes[p] > 0 then text = text .. " " .. strokes[p] end
-      if p == turn then text = "*" .. text end
+      local text = "{" .. p .. "}  " .. ((format == STROKE) and rel_text(sum - par) or points[p])
+      if (format == MATCH or format == SKINS) and (strokes[p] or 0) > 0 then text = text .. "  SHOTS " .. strokes[p] end
       game.board(i + 1, text)
     else
       game.board(i + 1, "")
@@ -632,20 +675,24 @@ local function board_card()
     pars = pars .. par
     sumPar = sumPar + par
   end
-  game.board(1, "PAR " .. pars .. " " .. sumPar)
+  -- The round's result lies over the first line.
+  game.board(1, (phase == FINAL) and "" or "PAR " .. pars .. " " .. sumPar)
   local list = ranking()
+  rows = {}
   for i = 1, 7 do
     local p = list[i]
     if p and i <= 5 then
+      rows[i] = p
       local row = ""
       for k = 1, holesN do
         local s = card[p][k]
         if s then row = row .. string.sub("123456789ABCDEF", min(s, 15), min(s, 15)) else row = row .. "-" end
       end
       local sum, par = total(p)
-      row = row .. " " .. sum .. " " .. rel_text(sum - par)
-      if format ~= STROKE then row = row .. " *" .. points[p] end
-      game.board(i + 1, row .. " {" .. p .. "}")
+      if format == STROKE then row = row .. " " .. sum end
+      row = row .. " " .. rel_text(sum - par) .. " {" .. p .. "}"
+      if format ~= STROKE then row = row .. "  " .. count_text(p) end
+      game.board(i + 1, row)
     else
       game.board(i + 1, "")
     end
@@ -681,6 +728,9 @@ local function glove_height(x, z, y)
   return (game.ground(x, y + 60, z) or y) + 13
 end
 
+local park_players
+do
+
 -- Puts a waiting glove in one of the files on each side of a hole's tee.
 local function stand_at_tee(p, n, h)
   local ux, uz = h.cup[1] - h.tee[1], h.cup[3] - h.tee[3]
@@ -706,7 +756,7 @@ local function far_hole()
   return best
 end
 
-local function park_players()
+function park_players()
   local h = HOLES[hole]
   -- During a shot the players who wait stand far away, out of the picture.
   local wait = h
@@ -722,7 +772,12 @@ local function park_players()
       stand_at_tee(p, n, wait)
       n = n + 1
     end
-    if p == turn and (phase == FLY or phase == ROLL or wet) then return end
+    if p == turn and wet then
+      -- The ball bobs at the water's top until the next turn.
+      game.ball_place(p, wet[1], WATER + 4 + sin(phaseTime * 0.25) * 1.5, wet[2])
+      return
+    end
+    if p == turn and (phase == FLY or phase == ROLL) then return end
     -- A ball that isn't in play stays where it lies. It waits under the tee while its player hasn't teed off or is
     -- finished, and while another ball in the same place shows.
     local x, y, z = ball_place_of(p)
@@ -742,6 +797,8 @@ local function park_players()
   end)
 end
 
+end
+
 -- The glove of the player whose shot it is stands beside the ball and faces the way of the shot.
 local function address_glove()
   local x, y, z = shotFrom[1], shotFrom[2], shotFrom[3]
@@ -752,12 +809,24 @@ end
 
 -- ---- The screen
 
+-- The parts of the screen's code are in a block: Lua allows 200 local names at the top of a script.
+local draw_hud
+do
+
 -- A box and a text on every player's screen. The game takes whole numbers.
+-- A game without the calls of version 4 takes 32 of them, so what matters most is drawn first.
+local ITEMS = game.effect and 96 or 32
+local items = 0
+
 local function box(x, y, w, h, color, alpha)
+  items = items + 1
+  if items > ITEMS then return end
   game.hud_box(-1, int(x), int(y), max(1, int(w)), max(1, int(h)), color, alpha)
 end
 
 local function text(x, y, words, color, size)
+  items = items + 1
+  if items > ITEMS then return end
   game.hud_text(-1, int(x), int(y), words, color, size)
 end
 
@@ -785,6 +854,23 @@ local function draw_bar()
   box(line + reach, BAR_Y, 2, 12, 0xFF4020, 255)
 end
 
+-- Marks at a quarter, a half and three quarters of full power.
+local function draw_ticks()
+  for i = 1, 3 do
+    box(BAR_X + 14 + (BAR_W - 20) * i / 4, BAR_Y, 1, (i == 2) and 10 or 6, 0xC0C0C0, 255)
+  end
+end
+
+-- Each row of the board has a square in its player's color. A white frame around it marks the player whose shot it is.
+local function draw_rows()
+  if #order < 2 then return end
+  for i = 1, #rows do
+    local y = 67.5 + 11.2 * i
+    if rows[i] == turn then box(7, y, 11, 11, 0xFFFFFF, 255) end
+    box(7, y, 6, 6, COLORS[rows[i] % 8], 255)
+  end
+end
+
 local function draw_map(bx, bz, tx, tz)
   local MAP_X, MAP_Y, MAP_W, MAP_H = 292, 98, 44, 84
   local h = HOLES[hole]
@@ -792,21 +878,32 @@ local function draw_map(bx, bz, tx, tz)
   local len = sqrt(ux * ux + uz * uz)
   ux, uz = ux / len, uz / len
   local scale = (MAP_H - 16) / len
-  local function dot(x, z, color, size)
+  local function dot(x, z, color, size, flag)
     local along = (x - h.tee[1]) * ux + (z - h.tee[3]) * uz
     local across = (x - h.tee[1]) * uz - (z - h.tee[3]) * ux
     local sx = clamp(MAP_X - across * scale, MAP_X - MAP_W / 2 + 2, MAP_X + MAP_W / 2 - 2)
     local sy = clamp(MAP_Y + MAP_H / 2 - 8 - along * scale, MAP_Y - MAP_H / 2 + 2, MAP_Y + MAP_H / 2 - 2)
-    box(sx, sy, size, size, color, 255)
+    if flag then box(sx - 2, sy - 3, 1, 9, 0xFFFFFF, 255) end
+    box(sx, flag and sy - 5 or sy, size, size, color, 255)
+  end
+  local function line_dots()
+    for i = 1, #h.line do
+      dot(h.line[i][1], h.line[i][2], 0x50C040, 5)
+    end
   end
   box(MAP_X, MAP_Y, MAP_W, MAP_H, 0x103818, 150)
-  for i = 1, #h.line do
-    dot(h.line[i][1], h.line[i][2], 0x50C040, 5)
+  if ITEMS > 32 then
+    line_dots()
+    -- The balls that wait for their next shot.
+    each_player(function(p)
+      if p ~= turn and rest[p] and not done[p] then dot(rest[p][1], rest[p][3], COLORS[p % 8], 4) end
+    end)
   end
   dot(h.tee[1], h.tee[3], 0x4060FF, 4)
-  dot(h.cup[1], h.cup[3], 0xFF3030, 5)
+  dot(h.cup[1], h.cup[3], 0xFF3030, 5, true)
   if tx then dot(tx, tz, 0xFFE020, 3) end
-  dot(bx, bz, 0xFFFFFF, 3)
+  dot(bx, bz, 0xFFFFFF, 6)
+  dot(bx, bz, (#order > 1) and COLORS[turn % 8] or 0xFFFFFF, 4)
   if format == RINGS then
     -- A box for each ring of the hole under the map: orange once the turn's player has been through it.
     for i = 1, #h.rings do
@@ -814,6 +911,7 @@ local function draw_map(bx, bz, tx, tz)
         ringsHit[turn][i] and 0xFF9820 or 0x202020, 230)
     end
   end
+  if ITEMS <= 32 then line_dots() end
 end
 
 local function draw_wind(x, y)
@@ -833,8 +931,11 @@ local function draw_wind(x, y)
   end
 end
 
-local function draw_hud()
+function draw_hud()
   game.hud_clear()
+  items = 0
+  if phase == WAIT then return end
+  draw_rows()
   if phase ~= AIM and phase ~= SWING and phase ~= FLY and phase ~= ROLL then return end
   -- On the frame a turn begins, the camera and the ball aren't at the new place yet.
   if phase == AIM and phaseTime == 0 then return end
@@ -847,7 +948,7 @@ local function draw_hud()
     text(160, 206, int(dist2(bx, bz, shotFrom[1], shotFrom[3]) / YARD) .. "Y", 0xFFFFFF, 2)
     text(160, 222, "PIN " .. int(toCup / YARD) .. "Y", 0xFFE020, 1)
     draw_map(bx, bz, nil, nil)
-    draw_wind(34, 150)
+    draw_wind(34, 163)
     return
   end
   local c = CLUBS[club]
@@ -856,16 +957,20 @@ local function draw_hud()
   draw_bar()
   text(BAR_X + 22, BAR_Y - 16, c.name .. " " .. int(reach / YARD) .. "Y", 0xFFFFFF, 1)
   text(BAR_X + 92, BAR_Y - 16, "PIN " .. int(toCup / YARD) .. "Y", 0xFFE020, 1)
-  text(34, 128, LIE_NAMES[lie], 0x90F090, 1)
-  draw_wind(34, 150)
+  text(34, 132, "SHOT " .. strokes[turn] + 1, 0xFFFFFF, 1)
+  text(34, 143, LIE_NAMES[lie], 0x90F090, 1)
+  draw_wind(34, 163)
   -- Where the club meets the ball.
-  box(34, 186, 17, 17, 0xF0F0F0, 230)
-  box(34 + spinX * 6, 186 - spinY * 6, 4, 4, 0xE02020, 255)
+  box(34, 197, 17, 17, 0xF0F0F0, 230)
+  box(34 + spinX * 6, 197 - spinY * 6, 4, 4, 0xE02020, 255)
   if clock > 0 and clock <= 400 and #teeOrder > 1 then
     text(160, 40, "" .. floor(clock / 20), (clock < 200) and 0xFF4020 or 0xFFFFFF, 2)
   end
   local tx, tz = bx + sin(aim) * reach, bz + cos(aim) * reach
   draw_map(bx, bz, tx, tz)
+  draw_ticks()
+end
+
 end
 
 local function legend_for(p)
@@ -895,17 +1000,44 @@ local function hole_out()
   local h = HOLES[hole]
   done[turn] = 1
   rest[turn] = nil
+  effect((strokes[turn] < h.par) and "stars" or "sparkles", h.cup[1], h.cup[2] + 10, h.cup[3])
+  sound("good")
   finish_shot(score_name(strokes[turn], h.par))
+end
+
+-- A place for the camera from which no bank hides the ball at x, z in the water. It keeps to the side the camera is
+-- on where it can.
+local function water_view(x, z)
+  local dx, dz = cam[1] - x, cam[3] - z
+  local n = max(1, sqrt(dx * dx + dz * dz))
+  dx, dz = dx / n, dz / n
+  local best, low = nil, 1e9
+  for i = 0, 7 do
+    local a = floor((i + 1) / 2) * 0.785 * ((i % 2 == 0) and 1 or -1)
+    local ux, uz = dx * cos(a) - dz * sin(a), dx * sin(a) + dz * cos(a)
+    local up = 60
+    for k = 1, 8 do
+      -- How high the camera must be to see over the ground at this part of the way.
+      local g = game.ground(x + ux * 15 * k, 300, z + uz * 15 * k) or WATER
+      up = max(up, (g + 8 - WATER) * 8 / k)
+    end
+    if up < low - 40 then best, low = {x + ux * 120, WATER + up, z + uz * 120}, up end
+  end
+  return best
 end
 
 -- The ball is in the sea or a pond: one stroke more, from where the shot was played.
 local function in_water()
+  local x, y, z = game.ball_pos(turn)
   strokes[turn] = strokes[turn] + 1
   rest[turn] = {shotFrom[1], shotFrom[2], shotFrom[3]}
   if not shotFrom[4] then rest[turn] = nil end
-  wet = true
-  -- No ring stands between the camera and the ball in the water.
+  wet = {x, z}
+  -- No ring and no marker stands between the camera and the ball in the water.
   place_rings()
+  hide_mark()
+  wetCam = water_view(x, z)
+  effect("splash", x, WATER, z)
   finish_shot("WATER  +1")
 end
 
@@ -925,6 +1057,8 @@ local function check_rings(ax, ay, az, bx, by, bz)
         ringsHit[turn][i] = true
         place_rings()
         game.ball_text(turn, "RING", 30)
+        effect("sparkles", r[1], r[2], r[3])
+        sound("garib")
       end
     end
   end
@@ -945,7 +1079,7 @@ end
 
 -- The power that takes the ball to the place the turn's first aim points at. A putt goes a little farther.
 local function power_needed()
-  if club == PUTTER then return (aimDist * 1.15 + 8) / puttReach end
+  if club == PUTTER then return (aimDist * 1.05 + 8) / puttReach end
   return aimDist / (CLUBS[club].carry * LIE_CARRY[lie_of(turn)][CLUBS[club].class])
 end
 
@@ -959,8 +1093,9 @@ local function launch(pw, late)
   local a = aim - late * 0.03 * wide
   local x, y, z = shotFrom[1], shotFrom[2], shotFrom[3]
   shotFrom[4] = rest[turn] and 1 or nil
+  sound("tick")
   if club == PUTTER then
-    a = aim - late * 0.012
+    a = aim - late * 0.035
     local v = putt_speed(x, z, a, puttReach * pw) * (1 - 0.03 * off)
     game.ball_place(turn, x, y, z)
     game.ball_push(turn, sin(a) * v, 0, cos(a) * v)
@@ -1048,20 +1183,40 @@ local function roll_step()
     end
     return
   end
-  if toCup < CUP_RADIUS and cupRun == 0 then
-    -- The ball comes over the cup. A putt over the middle drops in up to a speed of 5. The farther its way passes from
-    -- the middle, the slower it must be. A ball that came through the air must be nearly at rest.
-    local speed = sqrt(vx * vx + vz * vz)
+  local speed = sqrt(vx * vx + vz * vz)
+  local onRim = false
+  if club ~= PUTTER and cupRun == 0 and toCup > 6 and toCup < CUP_RADIUS + 4 and speed < 0.5 then
+    -- A ball that came through the air and stops here stops on the rim.
+    onRim = true
+  elseif toCup < CUP_RADIUS and cupRun == 0 then
+    -- The ball comes over the cup. The faster it is, the nearer to the middle its way must pass for it to drop.
     local off = 0
     if speed > 0 then off = abs((h.cup[1] - x) * vz - (h.cup[3] - z) * vx) / speed / CUP_RADIUS end
-    cupRun = (speed > max(1.2, (club == PUTTER) and 5 * (1 - off * off) or 0)) and 1 or 2
+    if club ~= PUTTER and toCup > 6 and speed < 3 and off > 0.25 then
+      -- One that came through the air goes around the rim when it isn't near the middle.
+      onRim = true
+    else
+      cupRun = (speed > ((club == PUTTER) and max(0.6, 1.6 * (1 - off * off)) or 1.2)) and 1 or 2
+    end
   elseif toCup < CUP_RADIUS + 2 and y < h.cup[2] + BALL - 5 then
     cupRun = 2
+  end
+  if onRim then
+    local ux, uz = (x - h.cup[1]) / toCup, (z - h.cup[3]) / toCup
+    local out = max(toCup, CUP_RADIUS + 1)
+    x, y, z = h.cup[1] + ux * out, h.cup[2] + BALL, h.cup[3] + uz * out
+    game.ball_place(turn, x, y, z)
+    if speed < 0.5 then
+      stillAt, stillTime = {x, y, z}, 12
+    else
+      local into = min(0, vx * ux + vz * uz)
+      vx, vz = vx - into * ux, vz - into * uz
+      game.ball_push(turn, vx, 0, vz)
+    end
   end
   if cupRun == 1 then
     if toCup < CUP_RADIUS + 3 then
       -- Too fast to drop, it rolls over the cup. A fast ball loses speed there.
-      local speed = sqrt(vx * vx + vz * vz)
       local keep = (speed > 2) and 0.85 or 1
       if speed < 0.6 then cupRun = 2 end
       game.ball_place(turn, x, h.cup[2] + BALL, z)
@@ -1103,7 +1258,7 @@ local function roll_step()
     rest[turn] = {x, y, z}
     local kind = ground_kind(x, z)
     local text = LIE_NAMES[kind]
-    if kind == GREEN or toCup < 200 then text = text .. "  " .. int(toCup / YARD * 3) .. " FT" end
+    if kind == GREEN or toCup < 200 then text = text .. "  " .. int(toCup / YARD) .. "Y" end
     finish_shot(text)
   end
 end
@@ -1194,10 +1349,11 @@ local function phase_aim()
   local lie = lie_of(p)
   local ease = (phaseTime < 2) and 1 or 0.35
   if (b & (CU | L)) ~= 0 then
-    -- From above, with the way of the shot up the screen.
-    local mx, mz = (x + h.cup[1]) / 2, (z + h.cup[3]) / 2
-    local far = max(dist2(x, z, h.cup[1], h.cup[3]), 240)
-    set_camera(mx - sin(aim) * far * 0.25, y + far * 1.05 + 120, mz - cos(aim) * far * 0.25, mx, y, mz, ease)
+    -- From above: the ball over the bar and the place the shot is aimed at near the top. From farther up, the fog
+    -- would hide the course.
+    local reach = (club == PUTTER) and puttReach or c.carry * LIE_CARRY[lie][c.class]
+    local far = clamp(min(reach, dist2(x, z, h.cup[1], h.cup[3]) + 30), 240, 500)
+    camera_behind(x, y, z, aim, far * 0.38, far * 0.8, far * 0.29, ease)
   elseif club == PUTTER then
     camera_behind(x, y, z, aim, 86, 48, 90, ease)
   else
@@ -1296,11 +1452,8 @@ local function phase_result()
   if done[turn] == 1 then
     -- The camera looks at the cup.
     set_camera(h.cup[1] + 70, h.cup[2] + 60, h.cup[3] - 70, h.cup[1], h.cup[2], h.cup[3], 0.1)
-  elseif wet and x then
-    -- The camera stays with the ball in the water.
-    local dx, dz = x - cam[1], z - cam[3]
-    local n = max(1, sqrt(dx * dx + dz * dz))
-    set_camera(x - dx / n * 120, WATER + 80, z - dz / n * 120, x, y, z, 0.15)
+  elseif wet then
+    set_camera(wetCam[1], wetCam[2], wetCam[3], wet[1], WATER + 4, wet[2], 0.2)
   elseif x then
     set_camera(cam[1], cam[2], cam[3], x, y, z, 1)
   end
@@ -1328,11 +1481,8 @@ local function phase_result()
   if not next_turn() then finish_hole() end
 end
 
-local function phase_card()
-  local h = HOLES[hole]
-  set_camera(h.cup[1] + 90, h.cup[2] + 90, h.cup[3] - 90, h.cup[1], h.cup[2], h.cup[3], 0.1)
-  board_card()
-  -- The card goes once every player has pressed A. The computer's players don't count.
+-- True once every player has pressed A since the phase began. The computer's players don't count.
+local function all_read()
   if phaseTime == 1 then cardRead = {} end
   local all = false
   each_player(function(p)
@@ -1341,7 +1491,14 @@ local function phase_card()
   each_player(function(p)
     if not cardRead[p] and not game.bot(p) then all = false end
   end)
-  if phaseTime < 140 and not all then return end
+  return all
+end
+
+local function phase_card()
+  local h = HOLES[hole]
+  set_camera(h.cup[1] + 90, h.cup[2] + 90, h.cup[3] - 90, h.cup[1], h.cup[2], h.cup[3], 0.1)
+  board_card()
+  if not all_read() and phaseTime < 140 then return end
   if played >= holesN or matchOver then
     set_phase(FINAL)
   else
@@ -1368,11 +1525,17 @@ local function phase_final()
       else
         text = "ROUND OVER"
       end
-      show_all(text .. "\n" .. FORMAT_NAMES[format] .. "  " .. rel_text(sum - par), 400)
+      show_all(text .. "  " .. ((format == STROKE) and rel_text(sum - par) or count_text(list[1])), 300)
+      sound("checkpoint")
     end
   end
-  if phaseTime > 440 then start_round() end
+  if all_read() or phaseTime > 300 then start_round() end
 end
+
+-- ---- The computer's players
+
+local bot_frame
+do
 
 -- For ring shot: the club and the power whose arc goes through the ring and comes down nearest the cup on dry ground.
 local function ring_shot(p, r)
@@ -1397,10 +1560,26 @@ local function ring_shot(p, r)
   return best
 end
 
+-- How far the wind carries a shot with the club in hand.
+local function wind_drift(power)
+  local apex = CLUBS[club].apex * (0.5 + 0.5 * power)
+  local y, vy = 0, sqrt(2 * GRAVITY * apex)
+  local v, way = 0, 0
+  while y >= 0 do
+    v = v + windS * 0.0018 * clamp(y / 60, 0.2, 1.4)
+    way = way + v
+    vy = vy - GRAVITY
+    y = y + vy
+  end
+  return sin(windA) * way, cos(windA) * way
+end
+
 -- The plan of the computer's player for its turn: the club and the line that the turn starts with, or a ring that it
 -- still needs. Its power and its timing are a little off, by chance.
 local function bot_plan(p)
   local need = nil
+  local tx, tz = shotFrom[1] + sin(aim) * aimDist, shotFrom[3] + cos(aim) * aimDist
+  local part = 1
   if format == RINGS and club ~= PUTTER then
     local h = HOLES[hole]
     for i = 1, #h.rings do
@@ -1408,17 +1587,28 @@ local function bot_plan(p)
         local shot = ring_shot(p, h.rings[i])
         if shot then
           club, need = shot[1], shot[2]
-          aim = angle_to(h.rings[i][1] - shotFrom[1], h.rings[i][3] - shotFrom[3])
+          tx, tz = h.rings[i][1], h.rings[i][3]
+          part = dist2(tx, tz, shotFrom[1], shotFrom[3]) / (CLUBS[club].carry * LIE_CARRY[lie_of(p)][CLUBS[club].class] * need)
         end
       end
     end
   end
-  local miss = (club == PUTTER) and 0.12 or 0.08
-  botShot = {need = (need or power_needed()) * (1 + (game.random() * 2 - 1) * miss), late = game.random(-3, 3)}
+  need = need or power_needed()
+  if club ~= PUTTER then
+    -- It aims against the wind by three quarters of what the wind does up to the ring or the landing place.
+    local x, z = shotFrom[1], shotFrom[3]
+    local way = max(1, dist2(tx, tz, x, z))
+    local wx, wz = wind_drift(min(need, 1))
+    tx, tz = tx - wx * 0.75 * part * part, tz - wz * 0.75 * part * part
+    aim = angle_to(tx - x, tz - z)
+    need = need * dist2(tx, tz, x, z) / way
+  end
+  local miss = (club == PUTTER) and 0.12 or 0.1
+  botShot = {need = need * (1 + (game.random() * 2 - 1) * miss), late = game.random(-3, 3)}
 end
 
 -- The computer's players (the Debug menu's Bots). A bot stops the meter at its plan's power, and again at the line.
-local function bot_frame()
+function bot_frame()
   for p = 0, 15 do
     if game.has_player(p) and game.bot(p) then
       local buttons = 0
@@ -1435,6 +1625,8 @@ local function bot_frame()
       game.press(p, buttons)
     end
   end
+end
+
 end
 
 -- For the tests: a player's strokes over the round so far, and their count in the format.
@@ -1456,11 +1648,13 @@ function on_join(p)
     -- They play from the next hole.
     done[p] = 2
     ringsHit[p] = {}
+    tint_balls()
   end
 end
 
 function on_leave(p)
   inRound[p] = nil
+  tint_balls()
   if p == turn and phase >= AIM and phase <= RESULT then
     fly = nil
     turn = -1
@@ -1471,7 +1665,11 @@ end
 function on_frame()
   if game.level() ~= LEVEL then
     -- The course is one level. From any other, every player is sent there.
-    if game.frame() > 40 then game.pod_next(LEVEL) end
+    if game.to_level then
+      if game.frame() % 60 == 41 then game.to_level(LEVEL) end
+    elseif game.frame() > 40 then
+      game.pod_next(LEVEL)
+    end
     return
   end
   local f = game.frame()
