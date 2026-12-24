@@ -254,7 +254,7 @@ static const char extra[] =
     "  if k then testProps = testProps + 1; return tDisguise(p, k) end\n"
     "  return tDisguise(p)\n"
     "end\n"
-    "testCams, testD0x, testD0z, testD1x, testD1z, testLift, testOff = 0, 0, 1, 0, 1, 0, 0\n"
+    "testCams, testD0x, testD0z, testD1x, testD1z, testLift, testOff, testLow = 0, 0, 1, 0, 1, 0, 0, 0\n"
     "local tCamera = game.camera\n"
     "game.camera = function(p, x, y, z, ax, ay, az)\n"
     "  if not x then return tCamera(p) end\n"
@@ -271,7 +271,8 @@ static const char extra[] =
     "  local _, glove = game.pos(0)\n"
     "  if prop and glove and prop - glove > testLift then testLift = prop - glove end\n"
     "  for k, c in pairs(creatures) do\n"
-    "    local x, _, z, _, alive = game.enemy(k)\n"
+    "    local x, y, z, _, alive = game.enemy(k)\n"
+    "    if alive and c.kind == 12 and mode == 'ride' then testLow = math.max(testLow, c.hy - y) end\n"
     "    if alive and (c.state == 'jump' or c.state == 'flee' or c.state == 'lured') then\n"
     "      testOff = math.max(testOff, math.abs(x - c.x), math.abs(z - c.z))\n"
     "    end\n"
@@ -346,6 +347,9 @@ static void ride(Engine *e, const void *boot, const char *script) {
     snprintf(text, sizeof text, "the script's creatures are where it puts them (%.0f units off)",
              G64LuaGlobal("testOff"));
     check(G64LuaGlobal("testOff") < 1, text);
+    snprintf(text, sizeof text, "every LIONFISH stays in its water (%.0f units under its first place)",
+             G64LuaGlobal("testLow"));
+    check(G64LuaGlobal("testLow") < 60, text);
     run(120);
     check(both("REPORT"), "the ride ends with the report in both games");
     in_game(0);

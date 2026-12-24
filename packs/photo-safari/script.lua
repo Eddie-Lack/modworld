@@ -9,9 +9,10 @@
 
 -- The courses: a level each, how far a creature shows in the level's fog, the kinds the album needs before the course
 -- opens, kinds that the script brings besides the level's own, and the most creatures of a kind (KIND_MOST). CARNIVAL's
--- memory takes few new creatures, but it has many DIBBERs.
+-- memory takes few new creatures, but it has many DIBBERs. fish: places in ATLANTIS's water for a LIONFISH each. In
+-- most other places it sinks through the floor.
 local COURSES = {
-  {level = 10, name = "ATLANTIS", far = 900, need = 0},
+  {level = 10, name = "ATLANTIS", far = 900, need = 0, fish = {{-429, -17, 383}, {-164, 74, -923}}},
   {level = 15, name = "CARNIVAL", far = 750, need = 2, more = {52}, most = 9},
   {level = 20, name = "PIRATES", far = 680, need = 4},
   {level = 25, name = "PREHISTORIC", far = 530, need = 6, more = {23}},
@@ -59,9 +60,10 @@ local KINDS = {
   {52, "SPIDER"}, {53, "BAT"}, {54, "FROG"}, {55, "DRAGONFLY"}, {-1, "DARK GLOVE"},
 }
 local DARK = #KINDS
--- The kinds that game.spawn_enemy takes.
+local LIONFISH = 12
+-- The kinds that the script puts beside the path: those that game.spawn_enemy takes, without LIONFISH.
 local PLAIN = {
-  [7] = true, [8] = true, [9] = true, [10] = true, [11] = true, [12] = true, [13] = true, [15] = true, [16] = true,
+  [7] = true, [8] = true, [9] = true, [10] = true, [11] = true, [13] = true, [15] = true, [16] = true,
   [17] = true, [18] = true, [19] = true, [20] = true, [21] = true, [22] = true, [23] = true, [24] = true,
   [25] = true, [26] = true, [27] = true, [28] = true, [29] = true, [30] = true, [43] = true, [44] = true,
   [45] = true, [47] = true, [48] = true, [49] = true, [50] = true, [51] = true, [52] = true, [53] = true,
@@ -69,6 +71,8 @@ local PLAIN = {
 }
 -- The kinds that stay in the air where the script puts them.
 local FLIES = {[7] = true, [18] = true, [22] = true, [24] = true, [28] = true, [43] = true, [47] = true, [53] = true}
+-- How far the middle of a tall kind's body is over the place that the game gives for it.
+local MIDDLE = {[11] = 18, [16] = 16}
 local kindIndex = {}
 for i, k in ipairs(KINDS) do
   kindIndex[k[1]] = i
@@ -85,6 +89,7 @@ local A, B, Z, L, R, C_UP, C_DOWN = 0x8000, 0x4000, 0x2000, 0x0020, 0x0010, 0x00
 local OPENING = 60       -- frames before the menu shows, while the level's opening runs
 local COUNTDOWN = 60     -- frames from a course's choice to the ride's start
 local EMPTY = 0.35       -- the ride's time on a part without creatures, against any other part
+local TURN_COST = 100    -- a turn of the view by a radian takes the time of this many units of the path
 local NEAR = 330         -- a creature this near the path fills its part of the ride
 local KIND_MOST = 5      -- a ride gets no more creatures of a kind than this, unless the level has more near the path
 local TWINS = 500        -- a new creature is of another kind than the nearest one, up to this far
@@ -157,6 +162,7 @@ local railTime = 0
 local creatures = {}  -- by enemy number
 local hidden = {}     -- creatures that wait for a popper
 local homes = {}      -- the first places of the level's own creatures, by enemy number
+local moved = {}      -- by enemy number: true for a creature that the script has moved
 local added = {}      -- the numbers of the creatures that the script made
 local kindsHere = {}
 local uses = {}       -- by kind: how many creatures the path sees
@@ -355,6 +361,7 @@ end
 -- same way: the second call takes off how far it was from that start. False for a creature that the call can't bring
 -- back: one that walks over an edge with no ground below can be 100000 units down in a frame.
 local function put(k, x, y, z)
+  moved[k] = true
   if not game.move_enemy(k, x, y, z) then
     return false
   end
@@ -379,6 +386,9 @@ local function mark(c)
 end
 
 local function setCreatures()
+  for _, h in ipairs(COURSES[course].fish or {}) do
+    game.spawn_enemy(LIONFISH, h[1], h[2], h[3])
+  end
   local seen = {}
   local function take(kind)
     if PLAIN[kind] and not seen[kind] then
@@ -514,9 +524,11 @@ local function fillGap()
   return true
 end
 
--- The ride's time along the path: less for a part without creatures, with a smooth change of speed.
+-- The ride's time along the path: less for a part without creatures, with a smooth change of speed, and more where the
+-- view turns.
 local function setTimes()
   local t = 0
+  local hx, hz
   for i = 1, #rail do
     if i > 1 then
       local sum, cnt = 0, 0
@@ -526,6 +538,17 @@ local function setTimes()
         end
       end
       t = t + (rail[i][4] - rail[i - 1][4]) * sum / cnt
+    end
+    -- The way the view looks from here, and how far it turned since the last point.
+    local x, _, z = railAt(rail[i][4] + AHEAD)
+    local dx, dz = x - rail[i][1], z - rail[i][3]
+    local m = (dx * dx + dz * dz) ^ 0.5
+    if m > 1 then
+      dx, dz = dx / m, dz / m
+      if hx then
+        t = t + TURN_COST * ((dx - hx) * (dx - hx) + (dz - hz) * (dz - hz)) ^ 0.5
+      end
+      hx, hz = dx, dz
     end
     rail[i][5] = t
   end
@@ -545,7 +568,10 @@ local function planStep()
     for k = 0, game.enemy_count() - 1 do
       local h = homes[k]
       if h and creatures[k] then
-        put(k, h[1], h[2], h[3])
+        if moved[k] then
+          put(k, h[1], h[2], h[3])
+          moved[k] = nil
+        end
         addCreature(k, creatures[k].kind, h[1], h[2], h[3])
       end
     end
@@ -582,7 +608,7 @@ local function planStep()
 end
 
 -- A creature that hunts a glove would sit in the camera. It stays KEEP units from the players, and within ROAM of
--- its first place. Some walk off an edge and fall.
+-- its first place. Some walk off an edge and fall. LIONFISH stays in its water, under the camera.
 local KEEP, ROAM = 120, 700
 
 local function astray(c, x, y, z)
@@ -676,6 +702,9 @@ local function keepAway(c)
     put(c.k, c.hx, c.hy, c.hz)
     return
   end
+  if c.kind == LIONFISH then
+    return
+  end
   for p = 0, 15 do
     local s = players[p]
     if s and s.last then
@@ -702,7 +731,7 @@ local function eachSubject(f)
     local c = creatures[k]
     local x, y, z, _, alive = game.enemy(k)
     if c and x and alive then
-      f(c.kind, c.state, x, y, z, k)
+      f(c.kind, c.state, x, y + (MIDDLE[c.kind] or 0), z, k)
     end
   end
   local x, y, z = game.hunter_pos(0)
@@ -1223,6 +1252,7 @@ local function botRide(p, s, ex, ey, ez, v, f)
     x, y, z = game.hunter_pos(0)
   elseif s.target then
     x, y, z = game.enemy(s.target)
+    y = y and y + (MIDDLE[creatures[s.target].kind] or 0)
   end
   local buttons, sx, sy = 0, 0, 0
   if x then
