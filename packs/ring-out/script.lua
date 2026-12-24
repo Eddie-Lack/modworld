@@ -75,6 +75,9 @@ local B, Z, R, L = 0x4000, 0x2000, 0x0010, 0x0020
 local JAB_FRAMES = 8          -- B let go sooner than this is a jab; held longer, it charges
 local CHARGE_FRAMES = 24      -- frames from the start of the charge to a full charge
 local CHARGE_HOLD = 44        -- a charge held this long goes off by itself
+local CARRY = 6               -- a push carries a glove this many times its speed
+local EDGE_ROOM = 12          -- an attack's push ends this far inside the edge
+local SHADOW_GAP = 38         -- a shadow steps back this far from the glove that it hit
 local SLIDE_KEEP = 0.88       -- the part of a launch's speed that each frame keeps
 local WALL_BLOCKS = 70        -- the blocks at a stage's wall stand this near it
 local WALL_SPEED = 8          -- a launch into such a block is a ring-out from this speed on
@@ -183,20 +186,21 @@ end
 -- The script's camera. It looks along ux, uz at a place, from one of the VIEWS: how far back and how high it is.
 local VIEWS = {{190, 90}, {140, 110}, {100, 130}, {50, 160}}
 
-local function view_is_clear(x, y, z, ux, uz, view)
+-- The view is clear when no ground stands in it. With over, the camera is this much higher above the ground under it.
+local function view_is_clear(x, y, z, ux, uz, view, over)
   for k = 1, 3 do
     local back = view[1] * k / 3
     local g = game.ground(x - ux * back, S.stage.floor + 190, z - uz * back)
-    if g and g > y + view[2] * k / 3 - 10 then return false end
+    if g and g > y + (view[2] - (over or 0)) * k / 3 - 10 then return false end
   end
   return true
 end
 
 -- Holds player p's camera until the frame last, and gives its place.
-local function look(p, x, y, z, ux, uz, last)
+local function look(p, x, y, z, ux, uz, last, over)
   local view = VIEWS[#VIEWS]
   for n = 1, #VIEWS do
-    if view_is_clear(x, y, z, ux, uz, VIEWS[n]) then
+    if view_is_clear(x, y, z, ux, uz, VIEWS[n], over) then
       view = VIEWS[n]
       break
     end
@@ -569,7 +573,7 @@ local function come_back(f, x, z)
   if not is_shadow(f.id) then
     game.spell(f.id, "speed", SAFE_FRAMES)
     local front = st.front or {f.outX or 0, f.outZ or 1}
-    look(f.id, x, st.floor + 40, z, front[1], front[2], now() + 8)
+    look(f.id, x, st.floor + 40, z, front[1], front[2], now() + 8, 40)
   end
   put(f, x, z, st.back)
 end
@@ -684,6 +688,31 @@ local function start_attack(f, mv, frames, power)
   f.attack = {move = mv, last = now() + frames, hit = {}, power = power or 1}
 end
 
+-- An attack pushes its glove the way it faces. The push gets weaker near the edge, so it doesn't carry the glove over
+-- it, and in front of a foe in reach, so the glove doesn't end inside the foe.
+local function lunge(f, speed)
+  local st = S.stage
+  local x, y, z = game.pos(f.id)
+  local cx, cz = x - st.cx, z - st.cz
+  local r = (st.ring or st.edge) - EDGE_ROOM
+  local along = cx * f.fx + cz * f.fz
+  local c = cx * cx + cz * cz - r * r
+  -- The way from here to the edge.
+  local room = c < 0 and sqrt(along * along - c) - along or along < 0 and 1000 or 0
+  local run = f.lx and (x - f.lx) * f.fx + (z - f.lz) * f.fz or 0
+  speed = math.min(speed, room / CARRY - math.max(run, 0))
+  each_fighter(function(v)
+    if v == f or not v.inMatch or v.backAt then return end
+    local vx, _, vz = where(v)
+    if not vx then return end
+    local dx, dz = vx - x, vz - z
+    local d = sqrt(dx * dx + dz * dz)
+    if d < MOVES.jab.reach and dx * f.fx + dz * f.fz > 0.5 * d then speed = math.min(speed, (d - 24) / CARRY) end
+  end)
+  speed = math.max(speed, 0)
+  game.push(f.id, f.fx * speed, 0, f.fz * speed)
+end
+
 -- The hits of fighter f's attack in this frame.
 local function run_attack(f)
   local a = f.attack
@@ -776,7 +805,7 @@ local function player_input(f)
       f.bDown = t
     else
       start_attack(f, MOVES.air, 3)
-      game.push(p, f.fx * 15, 0, f.fz * 15)
+      lunge(f, 15)
       f.coolUntil = t + 10
     end
     return
@@ -798,11 +827,11 @@ local function player_input(f)
   if f.charging then
     local c = math.min((held - JAB_FRAMES) / CHARGE_FRAMES, 1)
     start_attack(f, MOVES.smash, 4, 1 + 0.5 * c)
-    game.push(p, f.fx * 28, 0, f.fz * 28)
+    lunge(f, 28)
     f.coolUntil = t + 16
   else
     start_attack(f, MOVES.jab, 3)
-    game.push(p, f.fx * 14, 0, f.fz * 14)
+    lunge(f, 14)
     f.coolUntil = t + 7
   end
   f.charging = false
@@ -875,6 +904,22 @@ local function touched(k)
   return nil
 end
 
+-- Shadow f waits a step away from player v. Two gloves on one spot look like one.
+local function step_back(f, v, wait)
+  local st = S.stage
+  local x, y, z = game.hunter_pos(f.id - 16)
+  local vx, _, vz = game.pos(v.id)
+  local dx, dz = x - vx, z - vz
+  local d = sqrt(dx * dx + dz * dz)
+  if d < 1 then dx, dz, d = -f.fx, -f.fz, 1 end
+  if d < SHADOW_GAP then
+    local nx, nz = vx + dx * SHADOW_GAP / d, vz + dz * SHADOW_GAP / d
+    local g = game.ground(nx, y + 10, nz)
+    if g and math.abs(g - y) < 30 and (nx - st.cx) ^ 2 + (nz - st.cz) ^ 2 < (st.edge - 12) ^ 2 then x, y, z = nx, g, nz end
+  end
+  put_shadow(f, x, y, z, wait)
+end
+
 local function run_shadow(f)
   local t = now()
   local k = f.id - 16
@@ -904,8 +949,10 @@ local function run_shadow(f)
       local vx, vy, vz = game.pos(p)
       if hit(f, v, MOVES.shadow, vx - x, vz - z, 0.5 + shadow_level() * 0.1) then
         f.coolUntil = t + 48 - shadow_level() * 4
-        -- The shadow stands still for a moment after its hit.
-        put_shadow(f, x, y, z, 28 - shadow_level() * 3)
+        -- The shadow stands still until it can almost hit again.
+        step_back(f, v, 42 - shadow_level() * 4)
+      elseif v.safeUntil > t then
+        step_back(f, v, math.max(math.min(v.safeUntil - t, 20), 6))
       end
     end
   end
@@ -1128,11 +1175,14 @@ local function show_winner()
     return
   end
   local ux, uz, turn = 0, 1, 0
+  -- Of the 8 ways with a clear view, the camera looks the way that points most from the stage's middle to the winner.
+  local best
   for n = 0, 7 do
     local a = 6.2831853 * n / 8
-    if view_is_clear(x, y, z, math.sin(a), math.cos(a), VIEWS[2]) then
-      ux, uz, turn = math.sin(a), math.cos(a), a
-      break
+    local sx, sz = math.sin(a), math.cos(a)
+    local d = (x - S.stage.cx) * sx + (z - S.stage.cz) * sz
+    if (not best or d > best) and view_is_clear(x, y, z, sx, sz, {105, 95}, 40) then
+      best, ux, uz, turn = d, sx, sz, a
     end
   end
   if not is_shadow(w.id) then game.turn(w.id, turn + 3.1415927) end
@@ -1607,6 +1657,9 @@ local function run_bots()
       end
       if out > (st.ring or st.edge) - 60 or not best then
         game.walk(p, st.cx, st.cz, buttons)
+      elseif foe and is_shadow(foe.id) and best < 30 * 30 then
+        -- Not into the shadow: the bot steps away from it.
+        game.walk(p, 2 * x - bx, 2 * z - bz, buttons)
       else
         game.walk(p, bx, bz, buttons)
       end
