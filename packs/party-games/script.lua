@@ -21,8 +21,11 @@
 --   8 ECHO         A row of buttons shows, one longer each time. Press them in the same order.
 --   9 BIG GLOVE    Take the red potion when it is ready, and grow. A big glove knocks the others out of the ring.
 --  10 GIANT TAG    One glove is big and chases the others in the ring. The others win if one of them lasts.
---  11 TUG          Two teams pull a rope with A. The team that is pulled over the line loses.
+--  11 TUG          Two teams pull a rope with A. The team whose first glove is pulled over the middle line loses.
 --  12 LONG SHOT    Press A fast to load the shot. The glove that flies the farthest wins.
+
+-- The calls game.tips, move_pickup, hide_name, effect and sound are newer than the others. An older game lacks them:
+-- there, the marks stay where they are and the signs are texts and hops alone.
 
 -- The pause menu has no Checkpoint: it would take a player out of the arena.
 game.pause_row("checkpoint", false)
@@ -37,7 +40,7 @@ local PAD_COURT = {1180, 1000}   -- five pads of pick-ups, each of one color: CO
 local ROW_COURT = {0, 2610}      -- a row of crystals that ends in a black potion: LAST GARIB
 local RUN_COURT = {0, 500}       -- a start line and a far line: STATUES and LONG SHOT
 local STAGE = {-1080, 2350}      -- bare floor: FLAG CALL, LAVA SKIP and ECHO
-local TUG_COURT = {1040, 2350}   -- a middle line and two end lines: TUG
+local TUG_COURT = {1040, 2350}   -- a middle line: TUG
 local RADIUS = 240               -- the rings' radius
 local RING_MARKS = 28
 local CX, CZ = 0, 1300 -- the middle of the round's court
@@ -46,7 +49,7 @@ local TAU = 6.2831853
 local A, B, Z = 0x8000, 0x4000, 0x2000
 local RED, BLUE, YELLOW, GREEN, WHITE, GRAY = 0xFF3030, 0x4070FF, 0xFFE020, 0x40E050, 0xFFFFFF, 0xA0A0A0
 -- Pick-up kinds used as marks.
-local CRYSTAL, RUBY, BLACK_POTION, BLUE_POTION, BIG_POTION = 14, 13, 1, 6, 4
+local CRYSTAL, RUBY, BLACK_POTION, BLUE_POTION, YELLOW_POTION, BIG_POTION = 14, 13, 1, 6, 5, 4
 
 -- The parts' lengths in frames, 20 a second. A test may change them.
 party = {pick = 50, card = 120, ready = 60, result = 100, final = 300}
@@ -93,6 +96,8 @@ local seen = {}          -- by minigame: this match has played it
 local fallen = 0         -- how many players went out in this round
 local fling = {}         -- by player: a throw, its direction and its last frame
 local viewed = {}        -- by player: the script's camera is on
+local eyeNow = nil       -- the script's camera: its place and the place it looks at
+local rowSize = 1        -- the gloves in the longest row on the stage
 
 -- ---- Helpers
 
@@ -124,9 +129,36 @@ local function pressed(p, mask)
   return (now[p] or 0) & mask ~= 0 and (held[p] or 0) & mask == 0
 end
 
--- One pick-up as a mark on the floor.
+-- A short burst of the game's own at a glove or a place, and a sound for one player, or for everyone with -1.
+local function effect(kind, at)
+  if game.effect and at then
+    game.effect(kind, at.x, at.y + 12, at.z)
+  end
+end
+
+local function sound(p, kind)
+  if game.sound then
+    game.sound(p, kind)
+  end
+end
+
+local function hide_tag(p, on)
+  if game.hide_name then
+    game.hide_name(p, on)
+  end
+end
+
+-- One pick-up as a mark on the floor. Gives its number.
 local function mark(kind, x, z)
   game.spawn_pickup(kind, x, 12, z, 120)
+  return game.pickup_count() - 1
+end
+
+-- Shows a mark, or takes it out of sight.
+local function show_mark(k, x, z, on)
+  if game.move_pickup and k then
+    game.move_pickup(k, x, on and 12 or -3000, z)
+  end
 end
 
 local function ring(x, z, radius, count, kind)
@@ -164,28 +196,41 @@ local function spread(radius)
   end
 end
 
--- The round's players side by side, in rows of eight, with their faces to the camera.
-local function line_up()
-  for i, p in ipairs(inp) do
-    local row, k = (i - 1) // 8, (i - 1) % 8
-    local count = math.min(8, #inp - row * 8)
-    stand(p, CX + (k - (count - 1) / 2) * 50, CZ - row * 60, 0)
+-- Gloves side by side with their faces to the camera, in rows of six at most. first is the number of the first row.
+-- Gives the number of the next row.
+local function rows_of(list, first)
+  local rows = (#list + 5) // 6
+  local size = rows > 0 and (#list + rows - 1) // rows or 0
+  for i, p in ipairs(list) do
+    local row, k = (i - 1) // size, (i - 1) % size
+    row = row + first
+    -- Every other row stands half a place to the side, so no glove hides one behind it.
+    stand(p, CX + (k - (size - 1) / 2) * 50 + row % 2 * 25, CZ - row * 60, 0)
   end
+  rowSize = math.max(rowSize, size)
+  return first + rows
 end
 
--- A player who is out stands gray where they are, and the game takes no input from them.
+local function line_up()
+  rowSize = 1
+  rows_of(inp, 0)
+end
+
+-- A player who is out stands gray where they are, without a name tag, and the game takes no input from them.
 local function bench(p)
   game.set_out(p, true)
+  hide_tag(p, true)
   game.legend_show(p, false)
   hud.mine[p] = nil
   fling[p] = nil
 end
 
--- A small hop: the sign of a right answer.
+-- A small hop and a sound: the sign of a right answer.
 local function hop(p)
   if P[p].y < GY + 3 then
     game.push(p, 0, 9, 0)
   end
+  sound(p, "garib")
 end
 
 local function dist_mid(p)
@@ -216,13 +261,32 @@ local function finish(list)
     if game.has_player(p) then
       winners[#winners + 1] = p
       points[p] = (points[p] or 0) + prize()
+      effect("stars", P[p])
+      sound(p, "good")
     end
   end
   table.sort(winners)
   clear_hunters()
   game.view("no_hud")
   game.set_surface("none")
+  -- On dry ground the gloves stop, and the winners stay in the ring.
+  game.slippery(false)
+  if not mg.keep_mine then
+    hud.mine = {}
+  end
+  for _, p in ipairs(players()) do
+    game.legend_show(p, false)
+  end
   phase, phaseAt = "result", f
+end
+
+-- One player goes out of the round.
+local function fall(p)
+  alive[p] = false
+  bench(p)
+  tell(p, "OUT", 60)
+  effect("explosion", P[p])
+  sound(p, "bad")
 end
 
 -- Takes this frame's players out. Ends the round when one player is left, or none. The last players who go out in the
@@ -233,9 +297,7 @@ local function settle()
     -- This minigame ends itself: a player who goes out only stands gray.
     for _, p in ipairs(alive_list()) do
       if pending[p] then
-        alive[p] = false
-        bench(p)
-        tell(p, "OUT", 60)
+        fall(p)
       end
     end
     pending = {}
@@ -255,8 +317,7 @@ local function settle()
       return
     end
     for _, p in ipairs(before) do
-      alive[p] = false
-      bench(p)
+      fall(p)
     end
     pending = {}
     finish({})
@@ -265,9 +326,7 @@ local function settle()
   fallen = fallen + batch
   for _, p in ipairs(before) do
     if pending[p] then
-      alive[p] = false
-      bench(p)
-      tell(p, "OUT", 60)
+      fall(p)
     end
   end
   pending = {}
@@ -310,6 +369,10 @@ end
 -- Gloves that touch throw each other apart. Each glove flies as far as the other's speed at the touch sends it. With
 -- power 0, a touch is only a nudge.
 local bumpAt = {}
+local function between(a, b)
+  return {x = (a.x + b.x) / 2, y = (a.y + b.y) / 2, z = (a.z + b.z) / 2}
+end
+
 local function bump(p, nx, nz, power, speed)
   if power > 0 then
     throw(p, nx, nz, math.max(1, math.floor(power * (1 + speed / 3))))
@@ -332,8 +395,22 @@ local function bumps(list, power)
           local fromB = math.max(0, -V[b].x * nx - V[b].z * nz)
           bump(b, nx, nz, power, fromA)
           bump(a, -nx, -nz, power, fromB)
+          if power > 0 then
+            effect("stars", between(pa, pb))
+          end
         end
       end
+    end
+  end
+end
+
+-- A glove that is out may slide on over the ice. It stops right outside the ring.
+local function hold_outside()
+  for _, p in ipairs(inp) do
+    local d = not alive[p] and game.has_player(p) and dist_mid(p) or 0
+    if d > RADIUS + 25 then
+      local k = (RADIUS + 25) / d
+      game.place(p, CX + (P[p].x - CX) * k, P[p].y, CZ + (P[p].z - CZ) * k)
     end
   end
 end
@@ -357,6 +434,7 @@ local function hunter_shove(count, frames)
       shoveAt[p] = f
       local nx, nz = way({x = hx, z = hz}, P[p])
       throw(p, nx, nz, frames)
+      effect("stars", P[p])
     end
   end
 end
@@ -376,8 +454,10 @@ local function ring_eye()
 end
 
 local function stage_eye()
-  local far = math.max(230, math.min(8, #inp) * 45 + 60)
-  return CX, 60 + far * 0.35, CZ + far, CX, 45, CZ
+  -- The rows stand a little to the right on the screen, clear of the board.
+  local far = math.max(230, (rowSize - 1) * 82 + 45)
+  local x = CX - far * 0.15
+  return x, 60 + far * 0.35, CZ + far, x, 45, CZ
 end
 
 local games = {}
@@ -387,6 +467,7 @@ games[1] = {
   name = "RING BASH",
   legend = {"STICK  MOVE", "[A]  JUMP"},
   court = RING_COURT,
+  ring = true,
   eye = ring_eye,
   setup = function()
     spread(120)
@@ -435,6 +516,7 @@ games[2] = {
         S.calls = S.calls + 1
         S.want = game.random(2)
         S.state = "call"
+        sound(-1, "tick")
         -- The shortest call is 14 frames: an online player's press comes a few frames late.
         S.until_ = f + math.max(14, 30 - S.calls)
         S.answer = {}
@@ -476,11 +558,12 @@ games[2] = {
   end,
 }
 
--- COLOR DASH's pads: a name, the cue's color and the pick-up whose look has that color. The pads stand on a half
+-- COLOR DASH's pads: a name, the cue's color, the pick-up whose look has that color, and how many stand around the
+-- middle one. The lava hides crystals and shows potions, so every pad is of potions. The pads stand on a half
 -- circle beyond the gloves, where the game's camera shows them all. A glove runs about 5 units a frame: the two end
 -- pads are 240 apart, and the shortest call is 38 frames.
 local PADS = {
-  {"BLUE", BLUE, BLUE_POTION}, {"YELLOW", 0xC0A000, CRYSTAL}, {"RED", RED, BIG_POTION}, {"GREEN", GREEN, 2},
+  {"BLUE", BLUE, BLUE_POTION}, {"YELLOW", 0xC0A000, YELLOW_POTION, 7}, {"RED", RED, BIG_POTION}, {"GREEN", GREEN, 2},
   {"BLACK", 0x202020, BLACK_POTION},
 }
 local function pad_place(i)
@@ -519,6 +602,7 @@ games[3] = {
         S.pad = pad
         S.calls = S.calls + 1
         S.state = "call"
+        sound(-1, "tick")
         S.until_ = f + math.max(38, 86 - 5 * S.calls)
       end
     elseif S.state == "call" then
@@ -566,6 +650,13 @@ games[4] = {
   tick = function(t)
     local cap = solo and 20 or 25
     hud.info = "JUMPS " .. S.jumps .. "/" .. cap
+    -- The stick and other gloves' slaps move no glove out of its row.
+    for _, p in ipairs(inp) do
+      local at, q = spots[p], P[p]
+      if at and q and (q.x - at[1]) ^ 2 + (q.z - at[2]) ^ 2 > 9 then
+        game.place(p, at[1], q.y, at[2])
+      end
+    end
     local d, e = S.hit - f, S.fake - f
     if e > 0 and e <= 10 then
       -- This lava only rises and sinks back.
@@ -604,23 +695,31 @@ games[4] = {
   end,
 }
 
--- LAST GARIB's row: 12 crystals, then the black potion. The marks stay, so the camera moves along the row: it stands
--- right before the next crystal and looks along the row to the potion. The crystals that are gone lie behind it. The
--- gloves stand on both sides of the row and move along with the camera. The glove whose turn it is stands at the next
--- crystal. A row starts at a random crystal, so its length differs.
+-- LAST GARIB's row: 12 crystals, then the black potion. The camera moves along the row: it stands right before the
+-- next crystal and looks along the row to the potion. Crystals that are gone vanish. In an older game they lie behind
+-- the camera. The gloves stand on both sides of the row and move along with the camera. The glove whose turn it is
+-- stands at the next crystal. A row starts at a random crystal, so its length differs.
 local ROW_Z, ROW_COUNT = ROW_COURT[2], 13
 local function row_x(i)
   return ROW_COURT[1] + (i - (ROW_COUNT + 1) / 2) * 30
 end
 
+local rowMarks = {} -- the row's pick-ups by their places
+
 -- The first row has 5 to 10 crystals, the later ones 3 to 7.
 local function new_row(first)
   S.front = first and game.random(3, 8) or game.random(6, 10)
+  for i = 1, ROW_COUNT do
+    show_mark(rowMarks[i], row_x(i), ROW_Z, i > S.front)
+  end
 end
 
 -- Takes the row's next pick-up. True when it was the black potion.
 local function take_one()
   S.front = S.front + 1
+  show_mark(rowMarks[S.front], row_x(S.front), ROW_Z, false)
+  effect("sparkles", {x = row_x(S.front), y = 0, z = ROW_Z})
+  sound(-1, S.front > ROW_COUNT and "boom" or "garib")
   return S.front > ROW_COUNT
 end
 
@@ -650,7 +749,7 @@ local function row_places(atOnce)
   end
   for i, p in ipairs(list) do
     local side, k = i % 2 == 1 and 1 or -1, (i - 1) // 2
-    local dx, dz = 60 + k // 3 * 50, side * (48 + k % 3 * 44)
+    local dx, dz = 60 + k // 2 * 50, side * (48 + k % 2 * 44)
     if p == S.who and alive[p] ~= false then
       dx, dz = 12, side * 26
     end
@@ -693,7 +792,7 @@ games[5] = {
   frozen = true,
   court = ROW_COURT,
   eye = function()
-    return S.x - 146, 150, ROW_Z - 15, S.x + 196, 0, ROW_Z - 15
+    return S.x - 146, 150, ROW_Z + 5, S.x + 196, 0, ROW_Z + 5
   end,
   setup = function()
     new_row(true)
@@ -802,7 +901,13 @@ games[6] = {
         back = P[p].z
       end
     end
-    S.back = phase ~= "play" and RUN_FROM or S.back + ((back or S.back) - S.back) * 0.1
+    if phase == "card" or phase == "ready" then
+      S.back = RUN_FROM
+    else
+      -- The result shows the winners at the far line.
+      back = phase == "result" and #winners > 0 and RUN_TO or back or S.back
+      S.back = S.back + (back - S.back) * 0.1
+    end
     return CX, 170, S.back + 260, CX, 0, S.back - 80
   end,
   setup = function()
@@ -824,6 +929,7 @@ games[6] = {
       hud.cue, hud.cueColor = "GO", GREEN
       if f >= S.until_ then
         S.state, S.until_ = "warn", f + 14
+        sound(-1, "tick")
       end
     elseif S.state == "warn" then
       hud.cue, hud.cueColor = "STOP", YELLOW
@@ -850,6 +956,8 @@ games[6] = {
       if not S.safe[p] and not pending[p] then
         if P[p].z <= RUN_TO then
           S.safe[p] = true
+          effect("sparkles", P[p])
+          sound(p, "garib")
           S.done[#S.done + 1] = p
           game.freeze(p, true)
         else
@@ -867,6 +975,7 @@ games[7] = {
   name = "ICE CHASE",
   legend = {"STICK  MOVE", "[A]  JUMP"},
   court = RING_COURT,
+  ring = true,
   eye = ring_eye,
   setup = function()
     spread(100)
@@ -925,6 +1034,9 @@ games[8] = {
       end
     elseif S.state == "show" then
       local i, step = (f - S.at) // 15 + 1, (f - S.at) % 15
+      if step == 0 and i <= #S.seq then
+        sound(-1, "tick")
+      end
       if i > #S.seq then
         S.state, S.at = "input", f + #S.seq * 25 + 20
         S.done, S.failed = {}, {}
@@ -977,14 +1089,25 @@ games[8] = {
   end,
 }
 
+-- BIG GLOVE's red potion is in sight only while it is ready. In an older game it always is.
+local bigMark = nil
+local function show_potion(on)
+  show_mark(bigMark, BIG_COURT[1], BIG_COURT[2], on)
+end
+
 games[9] = {
   name = "BIG GLOVE",
   legend = {"STICK  MOVE", "[A]  JUMP"},
   court = BIG_COURT,
+  ring = true,
   eye = ring_eye,
   setup = function()
     spread(140)
     S.big, S.potion, S.next, S.hunters, S.left = {}, false, 0, {}, 0
+    show_potion(false)
+    -- Between two gloves alone, the potion is weaker and hits after a second: it doesn't decide the round at once.
+    local two = #inp == 2
+    S.long, S.wait, S.throw = two and 80 or 120, two and 20 or 0, two and 4 or 6
   end,
   start = function()
     S.next = f + 80
@@ -999,9 +1122,12 @@ games[9] = {
     hud.info = "TIME " .. seconds_left(limit, t)
     local list = alive_list()
     -- The potion in the middle has its power from time to time, and the HUD counts down to it. The glove nearest to
-    -- it then is big for 6 seconds.
+    -- it then is big for some seconds.
     if not S.potion and f >= S.next then
       S.potion = true
+      show_potion(true)
+      effect("sparkles", {x = CX, y = GY, z = CZ})
+      sound(-1, "pickup")
     end
     hud.cue = nil
     if S.potion then
@@ -1015,9 +1141,12 @@ games[9] = {
       end
       if near then
         S.potion = false
-        S.big[near] = f + 120
-        S.next = f + 200
-        game.spell(near, "hercules", 120)
+        show_potion(false)
+        effect("flash", P[near])
+        sound(near, "life")
+        S.big[near] = f + S.long
+        S.next = f + S.long + 80
+        game.spell(near, "hercules", S.long)
       end
     elseif S.next - f <= 60 then
       hud.info = hud.info .. "  POTION " .. (S.next - f + 19) // 20
@@ -1028,14 +1157,15 @@ games[9] = {
     bumps(list, 0.6 + t / 1200)
     -- A big glove's touch throws a small glove away from it.
     for _, a in ipairs(list) do
-      if (S.big[a] or 0) > f then
+      if (S.big[a] or 0) > f and S.big[a] - f <= S.long - S.wait then
         for _, b in ipairs(list) do
           if (S.big[b] or 0) <= f then
             local nx, nz, d = way(P[a], P[b])
             local key = 256 + a * 16 + b
             if d < 55 and (bumpAt[key] or -99) + 20 <= f then
               bumpAt[key] = f
-              throw(b, nx, nz, 6)
+              throw(b, nx, nz, S.throw)
+              effect("burst", between(P[a], P[b]))
             end
           end
         end
@@ -1056,6 +1186,7 @@ games[9] = {
           local dx, dz = P[p].x - hx, P[p].z - hz
           if dx * dx + dz * dz < 60 * 60 then
             game.hunter(k)
+            effect("burst", {x = hx, y = GY, z = hz})
             S.left = S.left - 1
             if S.left >= 2 then
               S.hunters[k + 1] = f + 50
@@ -1079,17 +1210,18 @@ games[9] = {
   end,
 }
 
-local GIANT_TIME = 20
-
 games[10] = {
   name = "GIANT TAG",
   legend = {"STICK  MOVE", "[A]  JUMP"},
   court = RING_COURT,
+  ring = true,
   eye = ring_eye,
   own_end = true,
   min = 2,
   setup = function()
     S.giant = inp[game.random(#inp)]
+    -- One runner alone has a shorter time to last.
+    S.time = #inp == 2 and 14 or 20
     S.runners = {}
     for _, p in ipairs(inp) do
       if p ~= S.giant then
@@ -1105,7 +1237,7 @@ games[10] = {
     hud.mine[S.giant] = {"GIANT", RED}
   end,
   start = function()
-    game.spell(S.giant, "hercules", GIANT_TIME * 20)
+    game.spell(S.giant, "hercules", S.time * 20)
     game.freeze(S.giant, true)
     -- The spell makes a glove run at 7.8 units a frame, the others at 5. The boost makes the runners a little faster
     -- than the giant, who takes the shorter way through the middle.
@@ -1114,7 +1246,7 @@ games[10] = {
     end
   end,
   tick = function(t)
-    hud.info = "TIME " .. seconds_left(GIANT_TIME, t)
+    hud.info = "TIME " .. seconds_left(S.time, t)
     -- The runners have a head start of 2 seconds.
     if t == 40 and alive[S.giant] then
       game.freeze(S.giant, false)
@@ -1138,7 +1270,7 @@ games[10] = {
     end
     if left == 0 then
       S.won = {S.giant}
-    elseif t >= GIANT_TIME * 20 then
+    elseif t >= S.time * 20 then
       S.won = S.runners
     end
   end,
@@ -1149,9 +1281,9 @@ games[10] = {
   end,
 }
 
--- TUG: the rope's knot starts over the middle line. RED stands on the side of smaller x and pulls that way. A team
--- loses when the knot is pulled TUG_END past the middle to the other team's side.
-local TUG_END = 150
+-- TUG: the middle of the rope starts over the middle line. RED stands on the side of smaller x and pulls that way.
+-- Each team's first glove starts TUG_END from the line. A team loses when its first glove is pulled to the line.
+local TUG_END = 100
 
 local function tug_side(list)
   local here = {}
@@ -1171,11 +1303,11 @@ local function tug_place()
     chain[#chain + 1] = red[i]
   end
   for i, p in ipairs(red) do
-    game.place(p, CX + S.off - 20 - 40 * i, GY, CZ)
+    game.place(p, CX + S.off - TUG_END + 40 - 40 * i, GY, CZ)
     game.turn(p, TAU / 4)
   end
   for i, p in ipairs(blue) do
-    game.place(p, CX + S.off + 20 + 40 * i, GY, CZ)
+    game.place(p, CX + S.off + TUG_END - 40 + 40 * i, GY, CZ)
     game.turn(p, -TAU / 4)
     chain[#chain + 1] = p
   end
@@ -1188,7 +1320,7 @@ local function tug_place()
     end
   end
   if S.rival then
-    game.hunter(0, 1, CX + S.off + (S.rival == 1 and -70 or 70), 0, CZ, 1200)
+    game.hunter(0, 1, CX + S.off + (S.rival == 1 and -TUG_END or TUG_END), 0, CZ, 1200)
   end
 end
 
@@ -1198,9 +1330,11 @@ games[11] = {
   frozen = true,
   court = TUG_COURT,
   own_end = true,
+  keep_mine = true,
   eye = function()
-    local far = math.max(330, 300 + math.max(#S.red, #S.blue) * 55)
-    return CX, far * 0.4, CZ + far, CX, 20, CZ
+    -- Both teams stay in view until the last pull.
+    local far = 320 + math.max(#S.red, #S.blue) * 72
+    return CX, far * 0.4, CZ + far, CX, 50, CZ
   end,
   setup = function()
     S.off, S.red, S.blue = 0, {}, {}
@@ -1246,8 +1380,8 @@ games[11] = {
       finish(S.red)
       return
     end
-    -- A press pulls farther as the time goes on.
-    S.off = S.off + (7 + t / 30) * (pull[2] - pull[1])
+    -- A press pulls farther as the time goes on, and much farther in the second half.
+    S.off = S.off + (4.7 + t / 45 + math.max(0, t - 300) / 12) * (pull[2] - pull[1])
     tug_place()
     if S.off >= TUG_END then
       finish(S.blue)
@@ -1268,10 +1402,11 @@ games[12] = {
   frozen = true,
   court = RUN_COURT,
   own_end = true,
+  keep_mine = true,
   -- The camera looks down the lane and follows the gloves half the way.
   eye = function()
     local z = SHOT_FROM - (S.flown or 0) * 0.55
-    return CX, 170, z + 290, CX, 20, z - 60
+    return CX - 30, 170, z + 290, CX - 30, 20, z - 60
   end,
   -- The board shows each glove's power in place of the points.
   score = function(p)
@@ -1300,6 +1435,7 @@ games[12] = {
       end
       if t >= 6 * 20 then
         S.state, S.at = "fly", f
+        sound(-1, "boom")
       end
     elseif S.state == "fly" then
       hud.info = nil
@@ -1568,7 +1704,41 @@ local function draw_board()
   end
 end
 
--- The game keeps 32 boxes and texts for all screens together. With 16 players, the players' own texts have no boxes.
+-- A place in the level as a place on the screen of the script's camera, in the screen's 320 by 240 points. The game's
+-- camera sees 45 degrees from top to bottom. Nothing for a place behind the camera.
+local function on_screen(x, y, z)
+  local e = eyeNow
+  local fx, fy, fz = e[4] - e[1], e[5] - e[2], e[6] - e[3]
+  local long, flat = math.sqrt(fx * fx + fy * fy + fz * fz), math.sqrt(fx * fx + fz * fz)
+  fx, fy, fz = fx / long, fy / long, fz / long
+  local rx, rz = -fz * long / flat, fx * long / flat
+  local dx, dy, dz = x - e[1], y - e[2], z - e[3]
+  local far = dx * fx + dy * fy + dz * fz
+  if far < 20 then
+    return
+  end
+  local right, up = dx * rx + dz * rz, -dx * rz * fy + dy * (rz * fx - rx * fz) + dz * rx * fy
+  return 160 + math.floor(right * 289.7 / far + 0.5), 120 - math.floor(up * 289.7 / far + 0.5)
+end
+
+-- The screens' items: the game keeps 96 for all screens together, and an older game 32.
+local items = 0
+local function box(...)
+  if items < (game.effect and 96 or 32) then
+    items = items + 1
+    game.hud_box(...)
+  end
+end
+
+-- The game draws a bigger text above the place it is given.
+local function text(p, x, y, words, color, size)
+  if items < (game.effect and 96 or 32) then
+    items = items + 1
+    game.hud_text(p, x, y + (size == 3 and 8 or size == 2 and 6 or 0), words, color, size)
+  end
+end
+
+-- With 16 players, the players' own texts have no boxes.
 local function draw_hud()
   local mine, own = hud.mine or {}, hud.own or {}
   local all = players()
@@ -1579,27 +1749,44 @@ local function draw_hud()
       key = key .. "|" .. board_value(p)
     end
   end
+  -- The game shows a player every name tag but their own. Under the script's camera, the script writes the player's
+  -- number over their glove.
+  local tags = {}
+  for _, p in ipairs(all) do
+    if eyeNow and viewed[p] then
+      local x, y, z = game.pos(p)
+      local sx, sy = on_screen(x, y + ((S.giant == p or (S.big and S.big[p] or 0) > f) and 60 or 24), z)
+      if sx and sx > 5 and sx < 315 and sy > 40 and sy < 235 then
+        tags[p] = {sx, sy}
+        key = key .. "|" .. sx .. "," .. sy
+      end
+    end
+  end
   if key == hudDrawn then
     return
   end
   hudDrawn = key
   game.hud_clear()
+  items = 0
   if hud.title then
-    game.hud_box(-1, 160, 20, 150, hud.info and 28 or 16, 0x101828, 190)
-    game.hud_text(-1, 160, hud.info and 14 or 20, hud.title, YELLOW)
+    box(-1, 160, 20, 150, hud.info and 28 or 16, 0x101828, 190)
+    text(-1, 160, hud.info and 14 or 20, hud.title, YELLOW)
     if hud.info then
-      game.hud_text(-1, 160, 27, hud.info, WHITE)
+      text(-1, 160, 27, hud.info, WHITE)
     end
   end
   -- The cue stands below the game's own line of messages.
   if hud.cue then
     local size = hud.cueSize or 3
-    game.hud_box(-1, 160, 80, size == 3 and 120 or 160, size == 3 and 34 or 26, hud.cueColor or WHITE, 210)
+    -- The countdown is short and stands above the ring.
+    local y = phase == "ready" and 54 or 80
+    local letters = next(own) and 5 or phase == "pick" and 13 or #hud.cue
+    box(-1, 160, y, letters * (size == 3 and 16 or 11) + 20, size == 3 and 34 or 26, hud.cueColor or WHITE, 210)
     if next(own) == nil then
-      game.hud_text(-1, 160, 80, hud.cue, WHITE, size)
+      text(-1, 160, y, hud.cue, WHITE, size)
     else
       for _, p in ipairs(all) do
-        game.hud_text(p, 160, 80, own[p] or hud.cue, WHITE, size)
+        text(p, 160, 80, own[p] or hud.cue, WHITE, size)
       end
     end
   end
@@ -1607,15 +1794,20 @@ local function draw_hud()
   for _, p in ipairs(all) do
     if mine[p] then
       if #all <= 8 then
-        game.hud_box(p, 160, 214, 110, 18, mine[p][2], 200)
+        box(p, 160, 214, 110, 18, mine[p][2], 200)
       end
-      game.hud_text(p, 160, 214, mine[p][1], #all <= 8 and WHITE or mine[p][2], 2)
+      text(p, 160, 214, mine[p][1], #all <= 8 and WHITE or mine[p][2], 2)
     end
   end
   -- A player whom the board doesn't list sees their own points under it.
   for _, p in ipairs(all) do
     if not onBoard[p] then
-      game.hud_text(p, 32, 127, board_value(p) .. "  P" .. (p + 1), WHITE)
+      text(p, 32, 127, board_value(p) .. "  P" .. (p + 1), WHITE)
+    end
+  end
+  for _, p in ipairs(all) do
+    if tags[p] then
+      text(p, tags[p][1], tags[p][2], "P" .. (p + 1), YELLOW)
     end
   end
 end
@@ -1623,14 +1815,17 @@ end
 -- The script's camera shows the whole court to every player, or only to those who are not in play in a minigame with
 -- own_view.
 local function run_cameras()
-  local on = mg and mg.eye and (phase == "card" or phase == "ready" or phase == "play" or phase == "result")
+  local on = phase == "final" or
+    mg and mg.eye and (phase == "card" or phase == "ready" or phase == "play" or phase == "result")
   local x, y, z, ax, ay, az
+  eyeNow = nil
   if on then
-    x, y, z, ax, ay, az = mg.eye()
+    x, y, z, ax, ay, az = (phase == "final" and stage_eye or mg.eye)()
+    eyeNow = {x, y, z, ax, ay, az}
   end
   for p = 0, 15 do
     if game.has_player(p) then
-      if on and not (mg.own_view and alive[p] and phase ~= "card" and phase ~= "ready") then
+      if on and not (mg.own_view and alive[p] and phase ~= "card" and phase ~= "ready" and phase ~= "final") then
         game.camera(p, x, y, z, ax, ay, az)
         viewed[p] = true
       elseif viewed[p] then
@@ -1656,6 +1851,7 @@ local function clean()
   for p = 0, 15 do
     if game.has_player(p) then
       game.set_out(p, false)
+      hide_tag(p, false)
       game.freeze(p, false)
       game.legend_show(p, false)
       game.spell(p, "hercules", 0)
@@ -1746,6 +1942,42 @@ local function show_card()
   seen[mgNumber] = true
 end
 
+-- The players with the most points, and that number.
+local function best_players()
+  local best, list = -1, {}
+  for _, p in ipairs(players()) do
+    local n = points[p] or 0
+    if n > best then
+      best, list = n, {p}
+    elseif n == best then
+      list[#list + 1] = p
+    end
+  end
+  return list, best
+end
+
+-- The final: the match's winners stand on the stage, and the others in the rows behind them.
+local function show_final()
+  phase, phaseAt = "final", f
+  inp, spots, rowSize = players(), {}, 1
+  CX, CZ = STAGE[1], STAGE[2]
+  local first, others = best_players(), {}
+  local wins = {}
+  for _, p in ipairs(first) do
+    wins[p] = true
+  end
+  for _, p in ipairs(inp) do
+    game.freeze(p, true)
+    if not wins[p] then
+      others[#others + 1] = p
+    end
+  end
+  rows_of(others, rows_of(first, 0))
+  for _, p in ipairs(first) do
+    sound(p, "life")
+  end
+end
+
 local function next_round()
   clean()
   if #players() == 0 then
@@ -1754,7 +1986,7 @@ local function next_round()
   end
   round = round + 1
   if round > rounds() then
-    phase, phaseAt = "final", f
+    show_final()
     return
   end
   mgNumber = pick_game()
@@ -1792,27 +2024,28 @@ function on_start()
   if game.level() ~= 38 then
     return
   end
+  if game.tips then
+    game.tips(false)
+  end
   -- The hearts, the lives and the garibs mean nothing here.
   game.view("no_hud")
   ring(RING_COURT[1], RING_COURT[2], RADIUS, RING_MARKS, CRYSTAL)
   ring(BIG_COURT[1], BIG_COURT[2], RADIUS, RING_MARKS, CRYSTAL)
-  mark(BIG_POTION, BIG_COURT[1], BIG_COURT[2])
+  bigMark = mark(BIG_POTION, BIG_COURT[1], BIG_COURT[2])
   for i, pad in ipairs(PADS) do
     local x, z = pad_place(i)
-    ring(x, z, 26, 5, pad[3])
+    ring(x, z, 26, pad[4] or 5, pad[3])
     mark(pad[3], x, z)
   end
   for i = 1, ROW_COUNT do
-    mark(i == ROW_COUNT and BLACK_POTION or CRYSTAL, row_x(i), ROW_Z)
+    rowMarks[i] = mark(i == ROW_COUNT and BLACK_POTION or CRYSTAL, row_x(i), ROW_Z)
   end
   for i = -3, 3 do
     mark(RUBY, RUN_COURT[1] + i * 100, RUN_FROM - 30)
     mark(CRYSTAL, RUN_COURT[1] + i * 100, RUN_TO)
   end
-  for i = -1, 1 do
-    mark(RUBY, TUG_COURT[1], TUG_COURT[2] + i * 60)
-    mark(CRYSTAL, TUG_COURT[1] - TUG_END, TUG_COURT[2] + i * 60)
-    mark(CRYSTAL, TUG_COURT[1] + TUG_END, TUG_COURT[2] + i * 60)
+  for i = -2, 2 do
+    mark(RUBY, TUG_COURT[1], TUG_COURT[2] + i * 40)
   end
 end
 
@@ -1820,7 +2053,7 @@ function on_join(p)
   points[p] = 0
   joinAt = game.frame()
   game.no_hurt(true)
-  if phase ~= "wait" and phase ~= "pick" and phase ~= "final" then
+  if phase ~= "wait" and phase ~= "pick" then
     -- A player who joins during a round stands at the side until the next round.
     bench(p)
     game.place(p, CX - 300 + p * 40, GY, CZ - 320)
@@ -1872,6 +2105,9 @@ function on_frame()
     local list, t = wheel(), f - phaseAt
     hud.title, hud.info = "PARTY GAMES", "ROUND " .. round .. "/" .. rounds()
     hud.cueSize, hud.cueColor = 2, 0x303030
+    if t == party.pick - 20 then
+      sound(-1, "select")
+    end
     if t >= party.pick - 20 or #list < 2 then
       hud.cue, hud.cueColor = mg.name, 0x206020
     else
@@ -1895,6 +2131,9 @@ function on_frame()
     local left = party.ready - (f - phaseAt)
     hud.cue, hud.cueColor = "" .. (left + 19) // 20, 0x303030
     hold_spots()
+    if left > 0 and left % 20 == 0 then
+      sound(-1, "tick")
+    end
     if #alive_list() == 0 then
       next_round()
     elseif left <= 0 then
@@ -1906,6 +2145,7 @@ function on_frame()
         end
         tell(p, "START", 20)
       end
+      sound(-1, "checkpoint")
       mg.start()
     end
   elseif phase == "play" then
@@ -1917,6 +2157,9 @@ function on_frame()
     end
     mg.tick(f - playAt)
     run_flings()
+    if mg.ring then
+      hold_outside()
+    end
     if phase == "play" then
       bot_frame()
     end
@@ -1945,13 +2188,17 @@ function on_frame()
       next_round()
     end
   elseif phase == "final" then
-    local best, list = -1, {}
-    for _, p in ipairs(players()) do
-      local n = points[p] or 0
-      if n > best then
-        best, list = n, {p}
-      elseif n == best then
-        list[#list + 1] = p
+    local list, best = best_players()
+    local t = f - phaseAt
+    if t < 20 then
+      hold_spots()
+    elseif best > 0 and t % 40 == 20 then
+      -- The winners hop.
+      for _, p in ipairs(list) do
+        if P[p] then
+          game.push(p, 0, 9, 0)
+          effect("stars", P[p])
+        end
       end
     end
     hud.title, hud.cue = "PARTY GAMES", nil

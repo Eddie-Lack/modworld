@@ -47,6 +47,16 @@ function on_frame()
     end
   end
   tOut = outs
+  -- The own lines on the screens, and the players in the front row of the stage.
+  tOwn, tFront = 0, 0
+  for p = 0, 15 do
+    if hud.mine and hud.mine[p] then
+      tOwn = tOwn + 1
+    end
+    if spots[p] and spots[p][2] == STAGE[2] and phase == "final" then
+      tFront = tFront | (1 << p)
+    end
+  end
   tHas5 = game.has_player(5) and 1 or 0
   if phase ~= testWas then
     if phase == "result" then

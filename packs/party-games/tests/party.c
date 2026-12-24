@@ -453,6 +453,8 @@ static void match(Engine *e, const void *boot) {
         check(frames >= 0 && game == r && ok && num("tRound") == r, text);
         if (game == 9)
             check(num("tBig") == 1, "match: BIG GLOVE: the glove on the potion is big");
+        check(num("tOwn") == (game == 11 || game == 12 ? 4 : 0),
+              "match: in the result only TUG and LONG SHOT keep the players' own lines");
         if (r < 12 && until(PICK, 400) < 0)
             check(0, "match: the next round's pick starts");
     }
@@ -462,6 +464,7 @@ static void match(Engine *e, const void *boot) {
     snprintf(text, sizeof text, "match: the final after 12 rounds: %s, points %s, %d prizes given", info(), points(),
              total);
     check(r >= 0 && strcmp(info(), "WINNER P1") == 0, text);
+    check(num("tFront") == 1, "match: in the final, player 0 stands alone in the front row of the stage");
     r = until(PICK, 400);
     first();
     snprintf(text, sizeof text, "match: a new match starts by itself: round %d, points %s", num("tRound"), points());
