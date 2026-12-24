@@ -59,6 +59,10 @@ local BLUE = 0x4060FF
 -- The menu's buttons. The window program turns the D-pad into the stick before a script sees it, so the menu moves
 -- with C-up and C-down.
 local L_BUTTON, A_BUTTON, B_BUTTON, UP, DOWN = 0x0020, 0x8000, 0x4000, 0x0008, 0x0004
+local Z_BUTTON = 0x2000
+local Z_HOLD = 10      -- frames of Z held that open the menu
+local STICK_REST = 12  -- the stick counts as at rest below this
+local zHeld = {}
 
 -- ---- The session's values, with the requests that the host hasn't added yet
 --
@@ -541,7 +545,8 @@ local function note_lines()
   return lines
 end
 
--- L opens the menu and closes it. C-up and C-down move, A chooses, B goes back. One player's menu is open at a time.
+-- L opens the menu and closes it. Z held with the stick at rest by a glove without its ball opens it too. C-up and
+-- C-down move, A chooses, B goes back. One player's menu is open at a time.
 local function menu_frame(moving)
   if owner and (not game.has_player(owner) or moving) then
     close_menu()
@@ -550,6 +555,12 @@ local function menu_frame(moving)
     local b = game.buttons(p) or 0
     local pressed = b & ~(held[p] or 0)
     held[p] = b
+    local sx, sy = game.stick(p)
+    sx, sy = sx or 0, sy or 0
+    local rest = sx * sx + sy * sy < STICK_REST * STICK_REST
+    local z = b & Z_BUTTON ~= 0 and rest and not owner and not game.has_ball(p) and (zHeld[p] or 0) + 1 or 0
+    zHeld[p] = z
+    if z == Z_HOLD then pressed = pressed | L_BUTTON end
     if not owner and not moving and pressed & L_BUTTON ~= 0 then
       owner, cursor, sure, page = p, 1, false, "menu"
       game.freeze(p, true)

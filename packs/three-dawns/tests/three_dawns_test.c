@@ -284,6 +284,12 @@ int main(int argc, char **argv) {
     check(on_screen("GO ATLANTIS") && !on_screen("BLUE GARIB"), "B leads back to the menu");
     tap(0x4000);
     check(!on_screen("GO ATLANTIS"), "B closes the menu");
+    hold(0x2000, 14);
+    hold(0, 3);
+    check(on_screen("GO ATLANTIS"), "Z held opens the menu");
+    tap(0x4000);
+    check(!on_screen("GO ATLANTIS"), "B closes it");
+    hold(0, 18);
 
     a = value("tTime");
     menu(6, 1, 0);
