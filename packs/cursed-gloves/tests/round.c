@@ -23,6 +23,7 @@
 
 #include "src/client/instances.h"
 #include "src/client/pack.h"
+#include "weemitt/src/port/g64hud.h"
 
 double G64LuaGlobal(const char *name);
 const char *G64LuaShown(int player);
@@ -191,6 +192,23 @@ static int all_show(int p, const char *part) {
     return ok && any;
 }
 
+/* 1 when every machine with a game has a large text or a search result that holds part on player p's screen. */
+static int all_large(int p, const char *part) {
+    static G64HudItem items[G64_HUD_MAX];
+    int m, ok = 1, any = 0;
+    for (m = 0; m < PLAYERS; m++) {
+        int has = 0, i, n;
+        if (!in_game(m))
+            continue;
+        n = G64LuaHud(p, items, G64_HUD_MAX);
+        for (i = 0; i < n; i++)
+            has |= strstr(items[i].text, part) != NULL;
+        ok &= has;
+        any = 1;
+    }
+    return ok && any;
+}
+
 /* 1 when a line of the board holds part, on every machine with a game. */
 static int board_has(const char *part) {
     int m, line, ok = 1, any = 0;
@@ -323,11 +341,11 @@ int main(int argc, char **argv) {
           text);
     if (!ok)
         return 1;
-    ok = all_show(c, "CURSED  100 HP\n2 CHARMS") && all_show(s, "SEER  100 HP") && all_show(t1, "TRUE  100 HP");
+    ok = all_show(c, "CURSED  100 HP\nCHARMS 2") && all_show(s, "SEER  100 HP") && all_show(t1, "TRUE  100 HP");
     for (p = 0; p < 6; p++)
         if (p != c)
             ok &= !shows(0, p, "CURSED");
-    snprintf(text, sizeof text, "SEER {%d}   6 GLOVES   0 FOUND", s);
+    snprintf(text, sizeof text, "SEER {%d}   0/6 FOUND", s);
     check(ok && board_has(text), "each player's own rows name their own role alone; the board names the seer");
 
     ok = run_to_mark(2, 300);
@@ -360,14 +378,16 @@ int main(int argc, char **argv) {
     ok = run_to_mark(4, 300);
     snprintf(text, sizeof text,
              "A gives the out player the next view (player %d); the seer's search: found %d, %d on the list, a trace "
-             "on player %d, %d lines",
-             num("tOutWatch2"), num("tFound"), num("tFoundList"), num("tTrace"), num("tCard"));
+             "on player %d, %d lines; the board's clock has the longer round only after the search (%d, then %d frames)",
+             num("tOutWatch2"), num("tFound"), num("tFoundList"), num("tTrace"), num("tCard"), num("tExtraHidden"),
+             num("tExtraTold"));
     check(ok && num("tOutWatch2") >= 0 && num("tOutWatch2") != n && num("tOutWatch2") != t1 && num("tFound") == 1 &&
-              num("tFoundList") == 1 && num("tTrace") == c && num("tCard") == 3,
+              num("tFoundList") == 1 && num("tTrace") == c && num("tCard") == 3 && num("tExtraHidden") == 0 &&
+              num("tExtraTold") == 600,
           text);
-    snprintf(text, sizeof text, "{%d} TRUE  VENOM", t1);
-    check(board_has(text) && board_has("6 GLOVES   1 FOUND") && all_show(s, "TRACE "),
-          "the board names the body, its role and the cause; the seer's row has the trace");
+    snprintf(text, sizeof text, "{%d} TRUE", t1);
+    check(board_has(text) && board_has("1/6 FOUND") && all_show(s, "TRACE "),
+          "the board names the body and its role; the seer's row has the trace");
 
     ok = run_to_mark(5, 1200);
     snprintf(text, sizeof text,
@@ -382,7 +402,7 @@ int main(int argc, char **argv) {
           text);
     snprintf(text, sizeof text, "HEX costs 1 charm (%d left, %d laid); a glove near it sees its count", num("tHexCharms"),
              num("tHexes"));
-    check(num("tHexCharms") == 0 && num("tHexes") == 1 && all_show(t3, "HEX "), text);
+    check(num("tHexCharms") == 0 && num("tHexes") == 1 && all_large(t3, "HEX "), text);
 
     ok = run_to_mark(6, 1500);
     snprintf(text, sizeof text,
@@ -408,9 +428,10 @@ int main(int argc, char **argv) {
              num("tSeerCharm"), num("tWinner1"), num("tTrustMin"));
     check(num("tSeerCharm") == 1 && num("tWinner1") == 1 && num("tTrustMin") == 100, text);
     snprintf(text, sizeof text, "CURSED {%d}", c);
-    ok = board_has("ROUND 1   CURSED GLOVES WIN") && board_has(text);
+    ok = all_large(t4, "CURSED GLOVES WIN") && board_has(text);
     snprintf(text, sizeof text, "SEER {%d}", s);
-    check(ok && board_has(text) && all_show(t4, "TRUE\nCURSED GLOVES WIN  TRUST 100"), "the board names the winners and every role");
+    check(ok && board_has(text) && all_show(t4, "TRUE  TRUST 100"),
+          "each screen names the winners, and the board every role");
 
     /* ---- Round 2 */
     ok = run_to_mark(8, 2500);
@@ -453,6 +474,7 @@ int main(int argc, char **argv) {
     check(ok, "round 3: one glove in three is cursed; the two cursed see each other, and no one else sees them");
 
     ok = run_to_mark(10, 2500);
+    check(num("tSafePoints") == 100, "a slap in the safe time after the deal takes no points");
     n = 100 - 20 * num("tPercentC") / 100 * 70 / 100;
     snprintf(text, sizeof text,
              "a glove with %d trust takes %d points with a slap; ARMOR (%d): the seer has %d points after a slap "
@@ -467,7 +489,7 @@ int main(int argc, char **argv) {
              "with none left the true gloves win (%d)",
              num("tSeerCharm3"), num("tPhaseMid"), num("tWinner3"));
     check(num("tSeerCharm3") == 1 && num("tPhaseMid") == 1 && num("tWinner3") == 2 && num("tDone") == 1 &&
-              board_has("ROUND 3   TRUE GLOVES WIN"),
+              board_has("ROUND 3") && all_large(c, "TRUE GLOVES WIN"),
           text);
     snprintf(text, sizeof text, "no step of the test's lines ran out of time (step %d)", num("tFail"));
     check(num("tFail") == 0, text);

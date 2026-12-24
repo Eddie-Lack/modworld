@@ -3,8 +3,9 @@
 -- A round has three parts. In the ready time (ready_frames()) everyone walks free and nothing harms a glove. Then the
 -- roles are dealt: one glove in every share (share()) is CURSED, one is the SEER when enough play (seer_from()), and
 -- the rest are TRUE. Each player sees their own role alone. The cursed also see who the other cursed are. Everyone
--- sees who the seer is. The round runs for the round time (round_frames()), and each glove that goes out adds the
--- time of out_frames().
+-- sees who the seer is. Nothing harms a glove for the first SAFE_FRAMES. The round runs for the round time
+-- (round_frames()), and each glove that goes out adds the time of out_frames(), up to half the round time in all.
+-- The board's clock shows that time once the body is found or the rest has run down.
 --
 -- Any glove can harm any glove. A glove has 100 points. A slap takes 20, a slam's landing 40 from every glove near
 -- it, and a thrown or slapped ball 30 to 70 by its form. A glove at 0 is out. A fall puts a glove out too.
@@ -29,13 +30,14 @@ game.lock_exit(true)
 
 -- Times are in frames, 20 a second. Distances are in the game's units; a meter on the screen is 20 units.
 local MIN_PLAYERS = 2
-local END_FRAMES = 12 * 20        -- how long the board names the roles after a round
+local END_FRAMES = 10 * 20        -- how long the board names the roles after a round
 local SETTLE = 10                 -- frames a glove must stand in the level before a round may deal roles
+local SAFE_FRAMES = 10 * 20       -- nothing harms a glove for this long after the roles are dealt
 local POINTS = 100                -- a glove's points
 local METER = 20
 local SLAP_REACH = 50             -- how far a slap reaches
 local SLAP_HARM = 20
-local SLAP_WAIT = 12              -- frames between two slaps that count
+local SLAP_WAIT = 20              -- frames between two slaps that count
 local SLAP_CLOSE = 18             -- a glove this near is hit on any side of the slapper
 local TURN_SPEED = 1.5            -- a glove that moves this far in a frame faces the way it moves
 local SLAM_REACH = 75
@@ -49,6 +51,8 @@ local BALL_HARM_OTHER = 30
 local HAZARD_HARM = 34            -- for each point the level's own hurt would take
 local PUSHED_FRAMES = 100         -- a fall this soon after a hit counts for the glove that hit
 local BODY_REACH = 45             -- how near a glove must stand to search a body
+local LINGER = 30                 -- frames the view stays on a glove that went out
+local BOARD_BODIES = 4            -- the bodies the board lists: the game drops text past about 180 letters
 local CARD_FRAMES = 6 * 20        -- how long a search's result shows
 local BANNER_FRAMES = 5 * 20      -- how long a new role shows in large letters
 local TRACE_FRESH = 2 * 60 * 20   -- a body older than this gives the seer no trace
@@ -82,6 +86,7 @@ local Z_BUTTON, R_BUTTON = 0x2000, 0x0010
 local Z_HOLD = 10                 -- frames of Z held that search a body or open the pouch
 local STICK_REST = 12             -- the stick counts as at rest below this
 local zHeld = {}
+local round = 0
 
 local COLOR = {["true"] = 0x40E060, cursed = 0xFF4040, seer = 0x40A0FF}
 local ROLE_NAME = {["true"] = "TRUE", cursed = "CURSED", seer = "SEER"}
@@ -92,9 +97,10 @@ local POUCH = {
   seer = {{"WELL", 1}, {"UNHEX", 1}, {"RADAR", 1}, {"ARMOR", 1}},
 }
 
--- Frames of the ready time: the option READY TIME, 20 seconds unless the host sets it.
+-- Frames of the ready time: the option READY TIME, 20 seconds unless the host sets it. From the second round on it
+-- is half as long.
 local function ready_frames()
-  return game.option(0, "READY TIME", 20, 10, 60, 5, "S") * 20
+  return game.option(0, "READY TIME", 20, 10, 60, 5, "S") * (round > 1 and 10 or 20)
 end
 
 -- Frames of the round: the option ROUND TIME, 4 minutes unless the host sets it.
@@ -119,8 +125,9 @@ end
 
 local phase = "wait"      -- "wait", "ready", "play" or "end"
 local phaseFrom = 0       -- the frame the phase began
-local round = 0
 local extra = 0           -- frames that gloves going out added to this round
+local extraOf = {}        -- the frames each glove that went out added
+local extraTold = 0       -- the part of extra that the board's clock shows
 local winner              -- "cursed" or "true", in "end"
 local here = {}           -- the players in this level
 local joined = {}         -- the frame each player came in
@@ -145,6 +152,11 @@ local radarShown = {}     -- the meters the radar showed last
 local trace = {}          -- {the glove a seer's trace follows, its last frame, the meters shown last}
 local pouch = {}          -- the item a player looks at in the open pouch
 local watched = {}        -- the player an out player watches
+local copied = {}         -- true once a body's dark copy is there
+local nextViewAt = {}     -- the frame an out player's view moves on from a glove that just went out
+local hexShown = {}       -- the count of the nearest hex on each player's screen
+local legendOn = {}       -- true for a player who sees the legend
+local legendKind          -- the rows the legend has now
 local lastButtons = {}
 local slapAt = {}         -- the frame of each player's last slap that counted
 local facing = {}         -- the way each glove moved last: {x, z} of length 1
@@ -162,6 +174,9 @@ local hexes = {}          -- {x, y, z, the frame it bursts, the player who laid 
 local wells = {}          -- {x, y, z, the points left}
 local cards = {}          -- the result of a player's search: {the lines, the color, the last frame}
 local banners = {}        -- a text in large letters: {the text, the color, the last frame}
+local botGoal = {}        -- the glove a bot goes for
+local botItem = {}        -- the item a bot opened its pouch for
+local botAt = {}          -- {a bot's place, the frame it last moved away from there}
 local hudDirty = false
 local boardDirty = true
 local waitShown = -1000
@@ -246,21 +261,40 @@ local function show_health(p)
   game.set_health(p, math.max(1, math.min(3, (points[p] + 33) // 34)))
 end
 
+local function legend_show(p, on)
+  if (legendOn[p] or false) ~= on then
+    legendOn[p] = on or nil
+    game.legend_show(p, on)
+  end
+end
+
 -- Everything this script set on a player goes back.
 local function release(p)
   game.set_out(p, false)
   game.watch(p)
   game.clone(p)
+  copied[p] = nil
   game.freeze(p, false)
   game.spell(p, "vanish", 0)
   game.spell(p, "frog", 0)
-  game.legend_show(p, false)
+  legend_show(p, false)
   pouch[p] = nil
   watched[p] = nil
+  nextViewAt[p] = nil
+end
+
+-- The body's dark copy. The game hides the glove of a player who watches another.
+local function copy_body(p)
+  if body[p] == 3 and not copied[p] then
+    copied[p] = true
+    game.clone(p, p, 1)
+  end
 end
 
 -- An out player watches the next glove in play after the one they watch now.
 local function watch_next(p)
+  nextViewAt[p] = nil
+  copy_body(p)
   local from = watched[p] or p
   for i = 1, 16 do
     local q = (from + i) % 16
@@ -272,6 +306,38 @@ local function watch_next(p)
   end
   watched[p] = nil
   game.watch(p)
+end
+
+-- True in the first part of a round, when nothing harms a glove.
+local function safe_time()
+  return game.frame() - phaseFrom < SAFE_FRAMES
+end
+
+local LEGENDS = {
+  ready = {"HOLD [Z]  SEARCH/POUCH", " ", ""},
+  pouch = {"[R]  PICK", "[A]  TAKE", "[B]  CLOSE"},
+  out = {"[A]  NEXT VIEW", " ", ""},
+}
+
+-- The legend has one text for every screen. In the ready time all players see it. In play it is for the players at
+-- their pouch, and with no pouch open for the players who are out. A row with a space keeps the text above the lives.
+local function legend()
+  local kind = phase == "ready" and "ready" or phase == "play" and "out" or nil
+  if kind == "out" then
+    for p = 0, 15 do
+      if pouch[p] then kind = "pouch" end
+    end
+  end
+  if kind and kind ~= legendKind then
+    legendKind = kind
+    for i = 1, 3 do game.legend(i, LEGENDS[kind][i]) end
+  end
+  for p = 0, 15 do
+    if here[p] then
+      legend_show(p, kind == "ready" or kind == "pouch" and pouch[p] ~= nil
+        or kind == "out" and role[p] ~= nil and not alive[p] and watched[p] ~= nil)
+    end
+  end
 end
 
 local function board()
@@ -289,16 +355,16 @@ local function board()
     game.board(2, "")
     for i = 3, 8 do game.board(i, "") end
   elseif phase == "play" then
-    game.board(1, "ROUND " .. round .. "   " .. clock(round_frames() + extra - (f - phaseFrom)))
-    game.board(2, (seer and here[seer] and ("SEER {" .. seer .. "}   ") or "") .. n .. " GLOVES   " .. out .. " FOUND")
-    -- The 6 newest bodies found.
-    local first = #foundList > 6 and #foundList - 6 or 0
+    game.board(1, "ROUND " .. round .. "   " .. clock(math.max(0, round_frames() + extraTold - (f - phaseFrom))))
+    game.board(2, (seer and here[seer] and ("SEER {" .. seer .. "}   ") or "") .. out .. "/" .. n .. " FOUND")
+    -- The newest bodies found.
+    local first = math.max(0, #foundList - BOARD_BODIES)
     for i = 1, 6 do
-      local b = foundList[first + i]
-      game.board(i + 2, b and ("{" .. b .. "} " .. ROLE_NAME[role[b]] .. "  " .. cause[b]) or "")
+      local b = i <= BOARD_BODIES and foundList[first + i]
+      game.board(i + 2, b and ("{" .. b .. "} " .. ROLE_NAME[role[b]]) or "")
     end
   elseif phase == "end" then
-    game.board(1, "ROUND " .. round .. "   " .. (winner == "cursed" and "CURSED GLOVES WIN" or "TRUE GLOVES WIN"))
+    game.board(1, "ROUND " .. round)
     -- Every role: the cursed three to a line, then the seer.
     local line, names, k = 2, "", 0
     for p = 0, 15 do
@@ -325,15 +391,17 @@ local function board()
   end
 end
 
--- The large texts and the search results. They are few: the screens hold 32 items together. They sit below the
--- rows of game.show.
+-- The large texts, a near hex's count and the search results. They are few: the screens hold 32 items together. They
+-- sit below the rows of game.show and the board's first four lines.
 local function hud()
   hudDirty = false
   game.hud_clear()
   for p = 0, 15 do
     local b = banners[p]
     if b and here[p] then
-      game.hud_text(p, 160, 96, b[1], b[2], 2)
+      game.hud_text(p, 160, 122, b[1], b[2], 2)
+    elseif hexShown[p] and here[p] then
+      game.hud_text(p, 160, 122, "HEX " .. hexShown[p], COLOR.cursed, 2)
     end
   end
   for p = 0, 15 do
@@ -355,7 +423,7 @@ local put_out
 
 -- Player by harms glove v by an amount, or the level does with no player. how is the word a search shows.
 local function harm(v, amount, by, how)
-  if phase ~= "play" or not alive[v] then return end
+  if phase ~= "play" or not alive[v] or safe_time() then return end
   if by and by ~= v then
     amount = amount * (percent[by] or 100) // 100
     if armor[v] then amount = amount * ARMOR_PERCENT // 100 end
@@ -393,12 +461,10 @@ local function knock(v, x, z, strength)
   game.push(v, dx / d * strength, strength / 2, dz / d * strength)
 end
 
--- The body lies where the glove stands now: a dark copy of the glove stays there, and the player watches the others.
+-- The body lies where the glove stands now. A moment later its player watches the others.
 local function lay_body(p)
   body[p] = 3
-  game.clone(p, p, 1)
-  watch_next(p)
-  game.legend_show(p, true)
+  nextViewAt[p] = game.frame() + LINGER
 end
 
 put_out = function(v, by, how)
@@ -417,7 +483,8 @@ put_out = function(v, by, how)
   game.spell(v, "vanish", 0)
   game.spell(v, "frog", 0)
   game.set_out(v, true)
-  extra = extra + out_frames()
+  extraOf[v] = math.max(0, math.min(out_frames(), round_frames() // 2 - extra))
+  extra = extra + extraOf[v]
   if by and by ~= v and side(by) == side(v) then
     trustLost[by] = (trustLost[by] or 0) + TRUST_OUT * TRUST_PER_HARM
   end
@@ -441,7 +508,7 @@ put_out = function(v, by, how)
   end
   -- Those who watched this glove watch another.
   for q = 0, 15 do
-    if here[q] and watched[q] == v then watch_next(q) end
+    if here[q] and watched[q] == v then nextViewAt[q] = f + LINGER end
   end
   boardDirty = true
 end
@@ -479,7 +546,7 @@ local function slap(p)
   end
   if not v then return end
   knock(v, x, z, 12)
-  if venom[p] then
+  if venom[p] and not safe_time() then
     venom[p] = nil
     lastHit[v] = {p, f, "VENOM"}
     put_out(v, p, "VENOM")
@@ -544,6 +611,7 @@ local function search(p, b)
   if not found[b] then
     found[b] = true
     foundList[#foundList + 1] = b
+    extraTold = extraTold + (extraOf[b] or 0)
     boardDirty = true
   end
   local lines = {tag(b) .. "  " .. ROLE_NAME[role[b]], cause[b] .. "  " .. clock(f - outAt[b]) .. " AGO"}
@@ -622,7 +690,6 @@ local function buttons(p)
     if pressed & (L_BUTTON | B_BUTTON) ~= 0 then
       pouch[p] = nil
       game.freeze(p, false)
-      game.legend_show(p, false)
     elseif pressed & (R_BUTTON | NEXT_BUTTON) ~= 0 then
       pouch[p] = pouch[p] % #items + 1
     elseif pressed & PREV_BUTTON ~= 0 then
@@ -643,7 +710,6 @@ local function buttons(p)
     elseif items then
       pouch[p] = 1
       game.freeze(p, true)
-      game.legend_show(p, true)
     end
   end
 end
@@ -718,7 +784,7 @@ local function well_left(p)
 end
 
 -- The two rows at each player's own screen: the role and the points, then what the player carries and what is
--- near. The trust shows in the ready time and after the round.
+-- near. The game cuts a row after 40 letters. The trust shows in the ready time and after the round.
 local function status(p)
   local f = game.frame()
   if phase == "wait" then return end
@@ -738,8 +804,7 @@ local function status(p)
     end
   end
   if phase == "end" then
-    game.show(p, name .. "\n" .. (winner == "cursed" and "CURSED GLOVES WIN" or "TRUE GLOVES WIN")
-      .. "  TRUST " .. trust[p], 10)
+    game.show(p, name .. "  TRUST " .. trust[p], 10)
     return
   end
   if not alive[p] then
@@ -756,15 +821,14 @@ local function status(p)
     local function add(text)
       more = more == "" and text or (more .. "  " .. text)
     end
-    local hex = hex_count(p)
-    if hex then add("HEX " .. hex) end
+    if safe_time() then add("SAFE " .. (SAFE_FRAMES - f + phaseFrom + 19) // 20) end
     local well = well_left(p)
     if well then add("WELL " .. well) end
-    if POUCH[role[p]] then add(charms[p] .. " CHARMS") end
+    if POUCH[role[p]] then add("CHARMS " .. charms[p]) end
     if venom[p] then add("VENOM") end
     if armor[p] then add("ARMOR") end
-    if radar[p] and radarShown[p] then add("RADAR " .. radarShown[p] .. " M") end
-    if trace[p] then add("TRACE " .. trace[p][3] .. " M") end
+    if radar[p] and radarShown[p] then add("RADAR " .. radarShown[p] .. "M") end
+    if trace[p] then add("TRACE " .. trace[p][3] .. "M") end
   end
   game.show(p, row .. "\n" .. more, 10)
 end
@@ -774,6 +838,8 @@ local function clear_round()
   foundList, charms, venom, armor, radar, radarShown, trace = {}, {}, {}, {}, {}, {}, {}
   slapAt, slamUntil, ballUntil, lastHit, hazard, trustLost, percent = {}, {}, {}, {}, {}, {}, {}
   facing, stoodAt = {}, {}
+  extraOf, extraTold, hexShown, nextViewAt, copied = {}, 0, {}, {}, {}
+  botGoal, botItem, botAt = {}, {}, {}
   hexes, wells, cards, banners = {}, {}, {}, {}
   seer, winner, truesOut, extra = nil, nil, 0, 0
   hudDirty, boardDirty = true, true
@@ -845,14 +911,13 @@ local function end_round(who)
   phase = "end"
   phaseFrom = game.frame()
   winner = who
-  hexes, wells, cards = {}, {}, {}
+  hexes, wells, cards, hexShown = {}, {}, {}, {}
   for p = 0, 15 do
     if here[p] then
       if pouch[p] then
         pouch[p] = nil
         game.freeze(p, false)
       end
-      game.legend_show(p, false)
       if role[p] then
         local lost = ((trustLost[p] or 0) + TRUST_PER_HARM - 1) // TRUST_PER_HARM
         local t = trust[p] - lost + TRUST_ROUND + (lost == 0 and TRUST_CLEAN or 0)
@@ -883,10 +948,6 @@ function on_start()
   for k = 0, (game.enemy_count() or 0) - 1 do
     game.remove_enemy(k)
   end
-  game.legend(1, "HOLD [Z]  SEARCH OR POUCH")
-  game.legend(2, "[R]  PICK")
-  game.legend(3, "[A]  TAKE OR NEXT VIEW")
-  game.legend(4, "[B]  CLOSE")
 end
 
 function on_join(p)
@@ -920,6 +981,8 @@ end
 function on_death(p)
   if phase ~= "play" or not role[p] then return end
   if alive[p] then
+    -- In the safe time a glove that falls comes back.
+    if safe_time() then return end
     -- A fall. It counts for the glove that hit this one a moment before.
     local h = lastHit[p]
     if h and game.frame() - h[2] <= PUSHED_FRAMES then
@@ -931,56 +994,157 @@ function on_death(p)
   elseif body[p] == 3 then
     -- A body that fell lies again at its last place on the ground.
     game.clone(p)
+    copied[p] = nil
     body[p] = 1
   end
 end
 
--- The computer's players (the Debug menu's Bots). A cursed bot walks to the nearest glove of the other side and
--- slaps it. Another bot slaps back at the glove that harmed it last, walks to a body and searches it, or wanders.
--- A bot with charms opens its pouch and takes the item there. A bot that is out watches the next glove.
-local function bot_frame()
-  local f = game.frame()
-  for p = 0, 15 do
-    if here[p] and game.bot(p) and phase == "play" and role[p] then
-      local tap = (f + p) % 4 == 0
-      if not alive[p] then
-        game.press(p, (f + p * 7) % 100 == 0 and A_BUTTON or 0)
-      elseif pouch[p] then
-        local step = (f + p) % 12
-        game.press(p, step == 0 and A_BUTTON or step == 6 and L_BUTTON or 0)
-      elseif not game.dying(p) then
-        local v, d
-        if role[p] == "cursed" then
-          v, d = nearest(p, nil, true)
-        else
-          local hit = lastHit[p]
-          if hit and hit[1] and alive[hit[1]] and f - hit[2] < 200 then v, d = hit[1], apart(p, hit[1]) end
-        end
-        local b
-        if not v then
-          for q = 0, 15 do
-            if q ~= p and body[q] == 3 and here[q] and not (seen[p] and seen[p][q]) then
-              local bd = apart(p, q)
-              if bd and (not d or bd < d) then b, d = q, bd end
-            end
-          end
-        end
-        local to = v or b
-        if to and d then
-          local x, _, z = game.pos(to)
-          local buttons = 0
-          if tap and v and d <= SLAP_REACH - 5 then
-            buttons = B_BUTTON
-          elseif tap and b and d <= BODY_REACH - 5 then
-            buttons = L_BUTTON
-          end
-          game.walk(p, x, z, buttons)
-        elseif POUCH[role[p]] and charms[p] > 0 and (f + p * 37) % 300 == 0 then
-          game.press(p, L_BUTTON)
-        end
+-- The computer's players (the Debug menu's Bots). A cursed bot goes for a glove of the other side that has no other
+-- such glove near it, and for any glove when the round is BOT_PATIENCE old. Another bot goes for the glove that harmed
+-- it badly, or walks to a body and searches it. A bot without a goal wanders. A bot with charms opens its pouch for one
+-- item when no glove is near. A bot that is out watches the next glove.
+local bot_frame
+do
+local BOT_PATIENCE = 75 * 20
+local BOT_ALONE = 220             -- a glove with no other glove this near is alone
+local BOT_ANGRY = 60              -- a bot that is not cursed fights back once it has this many points or fewer
+local BOT_CLEAR = 160             -- a bot opens its pouch with no glove this near
+local BOT_STUCK = 30              -- a bot that stays in place this long presses A: a jump, or the end of a tip's text
+
+-- The nearest glove of the other side for a cursed bot, or nothing.
+local function bot_prey(p)
+  local at, foes = {}, {}
+  for q = 0, 15 do
+    if alive[q] and side(q) == 2 and not game.dying(q) then
+      local x, y, z = game.pos(q)
+      if x then
+        foes[#foes + 1] = q
+        at[q] = {x, y, z}
       end
     end
   end
+  local x, y, z = game.pos(p)
+  if not x then return nil end
+  local any = #foes <= 2 or game.frame() - phaseFrom >= BOT_PATIENCE
+  local best, bestD
+  for i = 1, #foes do
+    local v = at[foes[i]]
+    local d = dist(x, y, z, v[1], v[2], v[3])
+    if not bestD or d < bestD then
+      local alone = true
+      for k = 1, any and 0 or #foes do
+        local w = at[foes[k]]
+        if k ~= i and dist(v[1], v[2], v[3], w[1], w[2], w[3]) < BOT_ALONE then alone = false end
+      end
+      if alone then best, bestD = foes[i], d end
+    end
+  end
+  return best
+end
+
+-- The item of the pouch that a bot buys now: one it can pay and use, by chance.
+local function bot_choice(p)
+  local items, can = POUCH[role[p]], {}
+  for i = 1, #items do
+    local name = items[i][1]
+    local use = not (name == "VENOM" and venom[p] or name == "RADAR" and radar[p] or name == "ARMOR" and armor[p]
+      or name == "FROG" or name == "UNHEX" and #hexes == 0 or name == "WELL" and points[p] > 60)
+    if use and charms[p] >= items[i][2] then can[#can + 1] = i end
+  end
+  return #can > 0 and can[game.random(#can)] or nil
+end
+
+-- True when bot p has not moved for a while.
+local function bot_stuck(p)
+  local f = game.frame()
+  local x, y, z = game.pos(p)
+  local at = botAt[p]
+  if not x then return false end
+  if not at or dist(x, y, z, at[1], at[2], at[3]) > 8 then
+    botAt[p] = {x, y, z, f}
+    return false
+  end
+  return f - at[4] >= BOT_STUCK
+end
+
+local function bot_play(p)
+  local f = game.frame()
+  local tap = (f + p) % 4 == 0
+  if pouch[p] then
+    local press = 0
+    if (f + p) % 8 == 0 then
+      local want = botItem[p]
+      if not want then
+        press = L_BUTTON
+      elseif pouch[p] ~= want then
+        press = R_BUTTON
+      else
+        press, botItem[p] = A_BUTTON, nil
+      end
+    end
+    botAt[p] = nil
+    game.press(p, press)
+    return
+  end
+  local hit = lastHit[p]
+  local v
+  if hit and hit[1] and alive[hit[1]] and f - hit[2] < 200 and (role[p] == "cursed" or points[p] <= BOT_ANGRY) then
+    v = hit[1]
+  elseif role[p] == "cursed" and not safe_time() then
+    if (f + p) % 10 == 0 or not botGoal[p] or not alive[botGoal[p]] then botGoal[p] = bot_prey(p) end
+    v = botGoal[p]
+  end
+  if POUCH[role[p]] and charms[p] > 0 and (f + p * 7) % 40 == 0 and not (hit and f - hit[2] < 200)
+      and not nearest(p, BOT_CLEAR) and game.on_ground(p) and not body_near(p) then
+    botItem[p] = bot_choice(p)
+    if botItem[p] then
+      game.press(p, L_BUTTON)
+      return
+    end
+  end
+  local to, d = v, v and apart(p, v)
+  if not v then
+    for q = 0, 15 do
+      if q ~= p and body[q] == 3 and here[q] and not (seen[p] and seen[p][q]) then
+        local bd = apart(p, q)
+        if bd and (not d or bd < d) then to, d = q, bd end
+      end
+    end
+  end
+  local stuck = bot_stuck(p)
+  if not to or not d then
+    if stuck then game.press(p, tap and A_BUTTON or 0) end
+    return
+  end
+  local x, _, z = game.pos(to)
+  local press = 0
+  if v and d <= SLAP_REACH - 5 then
+    -- A bot on its ball gets off with A, and slaps the ball away with B.
+    if tap then press = game.has_ball(p) and (f + p) % 16 == 0 and A_BUTTON or B_BUTTON end
+  elseif not v and d <= BODY_REACH - 5 then
+    if tap then press = L_BUTTON end
+  elseif stuck and tap then
+    press = A_BUTTON
+  end
+  game.walk(p, x, z, press)
+end
+
+function bot_frame()
+  local f = game.frame()
+  for p = 0, 15 do
+    if here[p] and game.bot(p) then
+      if phase == "play" and role[p] then
+        if not alive[p] then
+          game.press(p, (f + p * 7) % 100 == 0 and A_BUTTON or 0)
+        elseif not game.dying(p) then
+          bot_play(p)
+        end
+      elseif bot_stuck(p) then
+        game.press(p, (f + p) % 4 == 0 and A_BUTTON or 0)
+      end
+    end
+  end
+end
 end
 
 function on_action(p, name)
@@ -1009,7 +1173,7 @@ function on_frame()
     elseif f - waitShown >= 40 then
       waitShown = f
       for p = 0, 15 do
-        if here[p] then game.show(p, "CURSED GLOVES: " .. MIN_PLAYERS .. " PLAYERS", 60) end
+        if here[p] then game.show(p, "CURSED GLOVES: " .. n .. "/" .. MIN_PLAYERS .. " PLAYERS", 60) end
       end
     end
   elseif n < MIN_PLAYERS and phase ~= "end" then
@@ -1037,6 +1201,10 @@ function on_frame()
             harm(p, hazard[p], nil, "HAZARD")
             hazard[p] = nil
           end
+          if alive[p] then
+            local hex = #hexes > 0 and hex_count(p) or nil
+            if hex ~= hexShown[p] then hexShown[p], hudDirty = hex, true end
+          end
           if alive[p] and not game.dying(p) then
             turn(p)
             if game.on_ground(p) then
@@ -1061,6 +1229,11 @@ function on_frame()
         elseif body[p] == 2 then
           lay_body(p)
         end
+        if nextViewAt[p] then
+          -- A copy shows two frames after it is made.
+          if f >= nextViewAt[p] - 2 then copy_body(p) end
+          if f >= nextViewAt[p] then watch_next(p) end
+        end
       end
     end
     things()
@@ -1079,6 +1252,8 @@ function on_frame()
         end
       end
     end
+    -- The board's clock shows all the time that is left once the time it knew of is over.
+    if extraTold < extra and t >= round_frames() + extraTold then extraTold, boardDirty = extra, true end
     -- The round's end. With no glove left on either side, the cursed win.
     if count_alive(2) == 0 then
       end_round("cursed")
@@ -1095,6 +1270,7 @@ function on_frame()
     if banners[p] and f > banners[p][3] then banners[p] = nil; hudDirty = true end
     if cards[p] and f > cards[p][3] then cards[p] = nil; hudDirty = true end
   end
+  legend()
   if hudDirty then hud() end
   if boardDirty or f % 20 == 0 then board() end
   for p = 0, 15 do

@@ -4,6 +4,8 @@
 -- moves gloves, asks the test program for a button (tPressP and tPressB), or copies the script's state into global
 -- variables that the test program reads. tMark counts the moments at which the test program looks at the screens.
 
+-- A function of its own: Lua allows 200 local names in one.
+(function()
 local T = {spots = {}, steps = {}, ready = 330, round = 4800, share = 4}
 tStep, tStepAt, tFail, tPressP, tPressB, tJoin, tSpots, tMark, tDone = 1, 0, 0, -1, 0, 0, 0, 0, 0
 tHeldZ = 0
@@ -13,6 +15,7 @@ ready_frames = function() return T.ready end
 round_frames = function() return T.round end
 share = function() return T.share end
 END_FRAMES = 60
+SAFE_FRAMES, LINGER = 0, 0
 HEX_FUSE, HEX_WARN = 80, 60
 
 local B_, L_, A_, Z_, R_, DR_ = 0x4000, 0x0020, 0x8000, 0x2000, 0x0010, 0x0100
@@ -151,6 +154,7 @@ W(4)
 D(function()
   local p = T.t[1]
   tOutAlive, tOutCause, tOutBody, tOutIsOut = num(alive[p]), cause_of(p), body[p] or 0, num(game.out(p))
+  tExtraHidden = extraTold
   tOutWatch, tExtra, tVenomLeft, tOutDoer = watched[p] or -1, extra, num(venom[T.c]), doer[p] or -1
   local x, y, z = game.clone_pos(p)
   local gx, gy, gz = game.pos(p)
@@ -164,7 +168,7 @@ D(function() home(T.c); onto(T.s, T.t[1]) end)
 W(3)
 P(s, L_)
 D(function()
-  tFound, tFoundList = num(found[T.t[1]]), #foundList
+  tFound, tFoundList, tExtraTold = num(found[T.t[1]]), #foundList, extraTold
   tTrace = trace[T.s] and trace[T.s][1] or -1
   tCard = cards[T.s] and #cards[T.s][1] or 0
   home(T.s)
@@ -311,7 +315,14 @@ D(function()
   end
   tPercentA = percent[T.a]
   onto(T.a, T.w)
+  -- A slap in the safe time.
+  SAFE_FRAMES = 100000
 end)
+W(3)
+P(a, B_)
+D(function() tSafePoints, SAFE_FRAMES = points[T.w], 0 end)
+W(12)
+D(function() onto(T.a, T.w) end)
 mark() -- 9: the cursed see each other
 W(3)
 P(a, B_)
@@ -384,3 +395,4 @@ function on_frame()
     tStep, tStepAt = tStep + 1, f
   end
 end
+end)()
