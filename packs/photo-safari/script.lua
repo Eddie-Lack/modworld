@@ -4,17 +4,48 @@
 --
 -- The script holds each player's camera (game.camera). The camera sits on the path and turns with it. The stick
 -- (game.stick) turns the camera from the path's direction. All players ride at the same place. Each one is a prop under
--- the camera: a prop's glove can't die.
+-- the camera: a prop's glove can't die. The players are frozen, because the game lets a prop rise and sink with A
+-- and B.
 
--- The courses: a level each, how far a creature shows in the level's fog, and the kinds the album needs before the
--- course opens.
+-- The courses: a level each, how far a creature shows in the level's fog, the kinds the album needs before the course
+-- opens, kinds that the script brings besides the level's own, and the most creatures of a kind (KIND_MOST). CARNIVAL's
+-- memory takes few new creatures, but it has many DIBBERs.
 local COURSES = {
   {level = 10, name = "ATLANTIS", far = 900, need = 0},
-  {level = 15, name = "CARNIVAL", far = 750, need = 2},
+  {level = 15, name = "CARNIVAL", far = 750, need = 2, more = {52}, most = 9},
   {level = 20, name = "PIRATES", far = 680, need = 4},
-  {level = 25, name = "PREHISTORIC", far = 530, need = 6},
-  {level = 30, name = "FORTRESS", far = 570, need = 8},
-  {level = 35, name = "SPACE", far = 800, need = 10},
+  {level = 25, name = "PREHISTORIC", far = 530, need = 6, more = {23}},
+  {level = 30, name = "FORTRESS", far = 570, need = 8, more = {19}},
+  {level = 35, name = "SPACE", far = 800, need = 10, more = {25, 26}},
+}
+
+-- Each course's path: places that the camera passes on a smooth curve. They follow the course's creatures and garibs
+-- through free air, with a view of 150 units and more ahead.
+local PATHS = {
+  {{-653, 114, 346}, {-173, 114, 68}, {15, 114, -174}, {-106, 154, -640}, {-149, 154, -746}, {-81, 154, -902},
+   {147, 154, -1005}, {127, 154, -1223}, {-36, 155, -1350}, {-41, 190, -1534}, {161, 194, -1814},
+   {-64, 219, -2213}, {-134, 234, -2384}, {-61, 278, -2537}, {186, 271, -2569}, {269, 262, -2366},
+   {-23, 195, -2174}, {-173, 179, -1894}},
+  {{160, 215, 380}, {77, 244, 310}, {-169, 287, 179}, {-199, 300, -20}, {-141, 340, -430}, {-284, 341, -630},
+   {-600, 376, -574}, {-755, 333, -372}, {-599, 252, -210}, {-120, 161, -336}, {120, 128, -253}, {257, 96, -281},
+   {319, 87, -396}, {342, 60, -729}, {544, 60, -793}, {880, 60, -494}, {1038, 60, -220}, {1115, 60, 219},
+   {1033, 85, 372}, {600, 110, 547}, {240, 130, 540}, {-200, 60, 540}},
+  {{346, -34, -319}, {389, -48, -301}, {213, -129, -395}, {251, -293, -645}, {656, -490, -675}, {664, -490, -668},
+   {750, -490, -373}, {916, -490, -259}, {1396, -490, -323}, {1796, -490, -394}, {2116, -490, -498},
+   {2446, -490, -661}, {2734, -490, -678}, {2850, -490, -419}, {2941, -490, -139}, {2972, -490, 136},
+   {3130, -490, 302}, {3301, -471, 277}, {3479, -424, -107}, {3455, -424, -287}, {3396, -424, -339}},
+  {{-55, 151, -64}, {-102, 208, -277}, {-4, 299, -387}, {104, 322, -470}, {105, 309, -545}, {106, 304, -624},
+   {107, 244, -622}, {108, 100, -798}, {109, 44, -868}, {188, -9, -1075}, {328, 2, -1240}, {362, 30, -1314},
+   {410, 134, -1605}, {547, 175, -1931}, {698, 269, -1915}, {652, 270, -1798}, {305, 340, -1706},
+   {-215, 395, -1828}, {-615, 406, -1839}, {-904, 391, -1757}, {-1135, 391, -1496}, {-1165, 406, -1464}},
+  {{86, 128, -73}, {80, 167, -413}, {164, 167, -521}, {163, 142, -674}, {136, 49, -993}, {146, 23, -1223},
+   {54, -2, -1339}, {-283, -2, -1354}, {-387, 15, -1205}, {-223, 55, -1142}, {148, 107, -1436}, {296, 127, -1713},
+   {293, 128, -2131}, {196, 157, -2208}, {-3, 188, -2321}, {8, 198, -2753}, {85, 142, -3034}, {282, 57, -3104},
+   {453, 14, -3255}, {766, -24, -3200}, {1046, -2, -3353}},
+  {{761, 105, -640}, {1081, 58, -477}, {1357, -77, -164}, {1161, -115, 29}, {621, -140, -21}, {419, -124, 19},
+   {400, -117, 125}, {463, -116, 215}, {602, -138, 234}, {1081, -140, 240}, {1571, -90, -5}, {1834, -16, 289},
+   {1675, 49, 436}, {1481, 115, 210}, {1483, 140, -79}, {1314, 148, -193}, {1162, 156, -9}, {1274, 220, 578},
+   {974, 286, 618}, {998, 340, 351}, {1409, 359, 197}, {1561, 395, 40}},
 }
 
 -- The kinds of creature, by the game's number for the enemy. The order is the album's and never changes: a kind's
@@ -53,12 +84,10 @@ local A, B, Z, L, R, C_UP, C_DOWN = 0x8000, 0x4000, 0x2000, 0x0020, 0x0010, 0x00
 -- Numbers of the ride and the camera.
 local OPENING = 60       -- frames before the menu shows, while the level's opening runs
 local COUNTDOWN = 60     -- frames from a course's choice to the ride's start
-local RAIL_UP = 45       -- the path's height over the garibs it follows
-local RAIL_OVER = 30     -- its height over a wall or a roof that it crosses
-local RAIL_LEG = 4000    -- the longest step from one group of garibs to the next
-local RAIL_LONG = 7000   -- the path takes no more garibs once it is this long
 local EMPTY = 0.35       -- the ride's time on a part without creatures, against any other part
 local NEAR = 330         -- a creature this near the path fills its part of the ride
+local KIND_MOST = 5      -- a ride gets no more creatures of a kind than this, unless the level has more near the path
+local TWINS = 500        -- a new creature is of another kind than the nearest one, up to this far
 local COVER = 120        -- a surface up to this far over a place, and the 30 units that game.ground adds, covers it
 local SEAT = 35          -- the prop's glove under the camera, while it becomes a prop
 local SEAT_LOW = 500     -- and after that: no prop is in a picture
@@ -82,6 +111,19 @@ local WHISTLE_NEAR = 330
 local POSE = {idle = 200, lured = 300, feed = 500, flee = 400, dance = 700, jump = 1000}
 local POSE_NAME = {idle = "", lured = "CURIOUS", feed = "FEEDING", flee = "RUNNING", dance = "DANCING",
                    jump = "JUMPING"}
+
+-- Calls that an older game lacks: a sound for player p, or for everyone with -1, and a burst at a place.
+local function sound(p, kind)
+  if game.sound then
+    game.sound(p, kind)
+  end
+end
+
+local function effect(kind, x, y, z)
+  if game.effect then
+    game.effect(kind, x, y, z)
+  end
+end
 
 local function film()
   return game.option(0, "FILM", 24, 12, 60, 6)
@@ -108,13 +150,16 @@ local going = nil     -- the course that the players leave for
 local goingAt = 0
 local starting = false -- the ride starts when the path is ready
 local players = {}    -- by player: the film, the roll and the camera
-local plan = nil      -- the path while it is made, a step each frame
+local plan = nil      -- the path and its creatures while they are made, a step each frame
 local rail = nil      -- the path: points with their distance from the start, and the ride's time there
 local railLen = 0
 local railTime = 0
 local creatures = {}  -- by enemy number
 local hidden = {}     -- creatures that wait for a popper
+local homes = {}      -- the first places of the level's own creatures, by enemy number
+local added = {}      -- the numbers of the creatures that the script made
 local kindsHere = {}
+local uses = {}       -- by kind: how many creatures the path sees
 local landings = {}   -- items in the air
 local bait = nil
 local baitKind = nil
@@ -187,13 +232,13 @@ local function sendAdds()
   end
 end
 
--- ---- What hides a place. A script can ask only for the ground under a place (game.ground). A wall or a rock has a
--- top: when the first surface under a place high over the line lies over the line, something is in the way.
--- A thin upright wall has no top that the script can find: it hides nothing.
+-- ---- What hides a place. game.sees knows it. In a game without that call a script can ask only for the ground under a
+-- place (game.ground). A wall or a rock has a top: when the first surface under a place high over the line lies over
+-- the line, something is in the way. A thin upright wall has no top that the script can find: it hides nothing.
 
 local function covered(x, y, z)
   local g = game.ground(x, y + COVER, z)
-  return g and g > y + 8 and g or nil, g
+  return g and g > y + 8
 end
 
 -- True under a high roof or in a high rock.
@@ -203,6 +248,9 @@ local function deep(x, y, z)
 end
 
 local function blocked(ax, ay, az, bx, by, bz)
+  if game.sees then
+    return not game.sees(ax, ay, az, bx, by, bz)
+  end
   local dx, dy, dz = bx - ax, by - ay, bz - az
   local n = math.floor((dx * dx + dy * dy + dz * dz) ^ 0.5 / 16)
   for i = 1, n - 1 do
@@ -214,143 +262,8 @@ local function blocked(ax, ay, az, bx, by, bz)
   return false
 end
 
--- ---- The path. It follows the level's garibs: groups of garibs, taken from the start by the nearest next group,
--- joined by a smooth curve above them. It keeps out of walls where it can. Then more creatures go beside its empty
--- parts, and the ride goes faster over the parts that stay empty. planStep does a part of this each frame.
-
--- How bad a straight part of the path is: 1 for each place in a wall or under a low roof, less for one under a high
--- roof or over no ground.
-local function badness(ax, ay, az, bx, by, bz)
-  local dx, dy, dz = bx - ax, by - ay, bz - az
-  local n = math.floor((dx * dx + dy * dy + dz * dz) ^ 0.5 / 30) + 1
-  local sum = 0
-  for i = 1, n do
-    local t = i / n
-    local over, ground = covered(ax + dx * t, ay + dy * t, az + dz * t)
-    local high = over or deep(ax + dx * t, ay + dy * t, az + dz * t)
-    if over or high and not ground then
-      sum = sum + 1
-    elseif high then
-      sum = sum + 0.5
-    elseif not ground then
-      sum = sum + 0.3
-    end
-  end
-  return sum
-end
-
-local function startPlan(sx, sy, sz)
-  local groups = {}
-  for k = 0, game.garib_count() - 1 do
-    local x, y, z = game.garib(k)
-    if x then
-      local found = nil
-      for _, g in ipairs(groups) do
-        local dx, dy, dz = x - g.x / g.n, y - g.y / g.n, z - g.z / g.n
-        if dx * dx + dy * dy + dz * dz < 180 * 180 then
-          found = g
-          break
-        end
-      end
-      if found then
-        found.x, found.y, found.z, found.n = found.x + x, found.y + y, found.z + z, found.n + 1
-      else
-        groups[#groups + 1] = {x = x, y = y, z = z, n = 1}
-      end
-    end
-  end
-  for _, g in ipairs(groups) do
-    g.x, g.y, g.z = g.x / g.n, g.y / g.n + RAIL_UP, g.z / g.n
-  end
-  plan = {step = "legs", groups = groups, pts = {{sx, sy + RAIL_UP, sz}}, long = 0}
-end
-
--- A leg to a place goes round what is in its way, over one more point, where that is better.
-local function addLeg(x, y, z, bad)
-  local pts = plan.pts
-  local c = pts[#pts]
-  if bad >= 1 then
-    local dx, dz = x - c[1], z - c[3]
-    local m = (dx * dx + dz * dz) ^ 0.5
-    local mx, my, mz = (x + c[1]) / 2, (y + c[2]) / 2, (z + c[3]) / 2
-    local top, via = bad - 0.5, nil
-    if m > 60 then
-      for _, o in ipairs({{0, 90}, {90, 0}, {-90, 0}, {180, 0}, {-180, 0}, {300, 0}, {-300, 0}, {180, 90}, {-180, 90},
-                          {450, 0}, {-450, 0}}) do
-        local vx, vy, vz = mx + dz / m * o[1], my + o[2], mz - dx / m * o[1]
-        local b = badness(c[1], c[2], c[3], vx, vy, vz) + badness(vx, vy, vz, x, y, z)
-        if b < top then
-          top, via = b, {vx, vy, vz}
-        end
-      end
-    end
-    pts[#pts + 1] = via
-  end
-  pts[#pts + 1] = {x, y, z}
-end
-
--- The next leg: of the four nearest groups, the one with the shortest way that is free. No group is left: false.
-local function nextLeg()
-  local c = plan.pts[#plan.pts]
-  local near = {}
-  if plan.long < RAIL_LONG then
-    for i, g in ipairs(plan.groups) do
-      if not g.used then
-        local dx, dy, dz = g.x - c[1], g.y - c[2], g.z - c[3]
-        local d = dx * dx + dy * dy * 4 + dz * dz
-        if d < 60 * 60 then
-          g.used = true
-        elseif d < RAIL_LEG * RAIL_LEG then
-          near[#near + 1] = {i = i, d = d ^ 0.5}
-        end
-      end
-    end
-  end
-  table.sort(near, function(a, b)
-    return a.d < b.d or (a.d == b.d and a.i < b.i)
-  end)
-  local best, bestD, bestBad = nil, 0, 0
-  for n = 1, 4 do
-    local e = near[n]
-    if e and (not best or e.d < bestD) then
-      local g = plan.groups[e.i]
-      local bad = badness(c[1], c[2], c[3], g.x, g.y, g.z)
-      local d = e.d + 80 * bad
-      if not best or d < bestD then
-        best, bestD, bestBad = g, d, bad
-      end
-    end
-  end
-  if not best then
-    return false
-  end
-  best.used = true
-  plan.long = plan.long + ((best.x - c[1]) ^ 2 + (best.y - c[2]) ^ 2 + (best.z - c[3]) ^ 2) ^ 0.5
-  addLeg(best.x, best.y, best.z, bestBad)
-  return true
-end
-
-local function exitLeg()
-  local ex, ey, ez = game.exit_pos()
-  if ex and plan.long < RAIL_LONG then
-    local c = plan.pts[#plan.pts]
-    ey = ey + RAIL_UP
-    local dx, dy, dz = ex - c[1], ey - c[2], ez - c[3]
-    local d = dx * dx + dy * dy + dz * dz
-    if d < RAIL_LEG * RAIL_LEG and d > 60 * 60 and badness(c[1], c[2], c[3], ex, ey, ez) < 1 then
-      plan.pts[#plan.pts + 1] = {ex, ey, ez}
-    end
-  end
-  if #plan.pts < 3 then
-    -- A level without garibs: a circle round the start.
-    local s = plan.pts[1]
-    plan.pts = {}
-    for i = 0, 12 do
-      local a = i * 6.2831853 / 12
-      plan.pts[i + 1] = {s[1] + 300 * math.sin(a), s[2] + 25, s[3] + 300 * math.cos(a) - 300}
-    end
-  end
-end
+-- ---- The path, with creatures beside its empty parts. The ride goes faster over the parts that stay empty. planStep
+-- does a part of this each frame.
 
 -- The curve through the points (a Catmull-Rom spline), a point about every 25 units.
 local function curve(pts)
@@ -375,30 +288,8 @@ local function curve(pts)
     end
   end
   out[#out + 1] = {pts[n][1], pts[n][2], pts[n][3]}
-  -- Keep the path over the ground and over what is in its way, then even out its height.
-  for _, q in ipairs(out) do
-    local over, g = covered(q[1], q[2], q[3])
-    if over then
-      q[2] = over + RAIL_OVER
-    elseif g and q[2] - g < 40 then
-      q[2] = g + 40
-    end
-  end
-  local ys = {}
-  for i = 1, #out do
-    local sum, cnt = 0, 0
-    for j = i - 3, i + 3 do
-      if out[j] then
-        sum, cnt = sum + out[j][2], cnt + 1
-      end
-    end
-    ys[i] = sum / cnt
-  end
   local d = 0
   for i = 1, #out do
-    if ys[i] > out[i][2] then
-      out[i][2] = ys[i]
-    end
     if i > 1 then
       local dx, dy, dz = out[i][1] - out[i - 1][1], out[i][2] - out[i - 1][2], out[i][3] - out[i - 1][3]
       d = d + (dx * dx + dy * dy + dz * dz) ^ 0.5
@@ -453,13 +344,23 @@ local function railDist(t)
   return a[4] + (b[4] - a[4]) * (span > 0 and math.min(1, (t - a[5]) / span) or 0)
 end
 
--- ---- The creatures: the level's own enemies, and more of their kinds beside the path.
+-- ---- The creatures: the level's own enemies, and more beside the path.
 
-local function addCreature(k, kind)
-  local x, y, z = game.enemy(k)
-  if x and kindIndex[kind] then
-    creatures[k] = {k = k, kind = kind, state = "idle", t = 0, x = x, y = y, z = z, hx = x, hy = y, hz = z}
+local function addCreature(k, kind, x, y, z)
+  creatures[k] = {k = k, kind = kind, state = "idle", t = 0, x = x, y = y, z = z, hx = x, hy = y, hz = z}
+  return creatures[k]
+end
+
+-- Moves creature k to a place. The game's call moves the start that a creature walks around, and the creature by the
+-- same way: the second call takes off how far it was from that start. False for a creature that the call can't bring
+-- back: one that walks over an edge with no ground below can be 100000 units down in a frame.
+local function put(k, x, y, z)
+  if not game.move_enemy(k, x, y, z) then
+    return false
   end
+  local px, py, pz = game.enemy(k)
+  local sy = y + y - py
+  return sy > -90000 and sy < 90000 and game.move_enemy(k, x + x - px, sy, z + z - pz)
 end
 
 -- The parts of the path that see creature c near them are full. A creature that no part sees is a spare one.
@@ -472,98 +373,143 @@ local function mark(c)
       q.full, c.spare = true, false
     end
   end
+  if not c.spare then
+    uses[c.kind] = (uses[c.kind] or 0) + 1
+  end
 end
 
 local function setCreatures()
-  creatures = {}
   local seen = {}
-  kindsHere = {}
-  for k = 0, game.enemy_count() - 1 do
-    local x, y, z, kind, alive = game.enemy(k)
-    if x and alive then
-      addCreature(k, kind)
-      if PLAIN[kind] and not seen[kind] then
-        seen[kind] = true
-        kindsHere[#kindsHere + 1] = kind
-      end
+  local function take(kind)
+    if PLAIN[kind] and not seen[kind] then
+      seen[kind] = true
+      kindsHere[#kindsHere + 1] = kind
     end
   end
-  table.sort(kindsHere)
+  for k = 0, game.enemy_count() - 1 do
+    local x, y, z, kind, alive = game.enemy(k)
+    if x and alive and kindIndex[kind] then
+      addCreature(k, kind, x, y, z)
+      homes[k] = {x, y, z}
+      take(kind)
+    end
+  end
+  for _, kind in ipairs(COURSES[course].more or {}) do
+    take(kind)
+  end
 end
 
--- A place beside the path at point i that the path sees, or nothing: on the ground, or in the air for a kind that
--- flies.
-local function besides(i, n, kind)
-  local x, y, z, dx, dz = railAt(rail[i][4] + 60)
-  local side = n % 2 == 0 and 1 or -1
+-- A creature of a kind at a place: a spare one, or a new one while the level has fewer than most. Nothing when there is
+-- none.
+local function fetch(kind, x, y, z, most)
+  for k = 0, game.enemy_count() - 1 do
+    local c = creatures[k]
+    if c and c.spare and c.kind == kind and put(k, x, y, z) then
+      return addCreature(k, kind, x, y, z)
+    end
+  end
+  local k = game.enemy_count() < most and game.spawn_enemy(kind, x, y, z)
+  if k then
+    added[#added + 1] = k
+    return addCreature(k, kind, x, y, z)
+  end
+end
+
+-- A place beside the path that its point i sees, with room behind it, or nothing: on the ground, or in the air for a
+-- creature that flies.
+local function besides(i, flies)
+  local q = rail[i]
+  local x, y, z, dx, dz = railAt(q[4] + 60 + game.random(0, 60))
+  local side = game.random(2) == 1 and 1 or -1
   for try = 1, 4 do
-    local lat = (try < 3 and 110 or 60) + (n * 37) % 70
+    local lat = (try < 3 and 100 or 50) + game.random(0, 60)
     local px, pz = x + dz * lat * side, z - dx * lat * side
     local g = game.ground(px, y, pz)
-    local py = g and y - g < 200 and g + 12 or FLIES[kind] and y - 15 + (n * 23) % 40
-    if py and not deep(px, py, pz) and not blocked(rail[i][1], rail[i][2], rail[i][3], px, py + 13, pz) then
+    local py = flies and y - 30 + game.random(0, 45) or g and y - g < 200 and g + 12
+    if py and flies and g and py < g + 20 then
+      py = g + 20
+    end
+    if py and (game.sees or not deep(px, py, pz))
+       and not blocked(q[1], q[2], q[3], px + dz * 25 * side, py + 13, pz - dx * 25 * side) then
       return px, py, pz
     end
     side = -side
   end
 end
 
--- One more creature near point i of the path: a new one of the next kind that has a place there, or a spare one when
--- the level takes no more. True when it is there.
+-- One more creature near point i of the path. Its kind is one that the path has few of, and not the kind of the
+-- nearest creature. True when it is there.
 local function addNear(i)
-  plan.n = plan.n + 1
-  if plan.left > 0 then
-    for try = 0, #kindsHere - 1 do
-      local kind = kindsHere[(plan.n + try) % #kindsHere + 1]
-      local x, y, z = besides(i, plan.n, kind)
-      local k = x and game.spawn_enemy(kind, x, y, z)
-      if k then
-        plan.left = plan.left - 1
-        addCreature(k, kind)
-        mark(creatures[k])
-        if plan.n % 5 == 0 then
-          hidden[#hidden + 1] = {kind = kind, x = x + 25, y = y, z = z}
-        end
-        return true
+  local q = rail[i]
+  local twin, near = nil, TWINS * TWINS
+  for k = 0, game.enemy_count() - 1 do
+    local c = creatures[k]
+    if c and not c.spare then
+      local dx, dy, dz = c.x - q[1], c.y - q[2], c.z - q[3]
+      local d = dx * dx + dy * dy + dz * dz
+      if d < near then
+        twin, near = c.kind, d
       end
     end
   end
-  for k = 0, game.enemy_count() - 1 do
-    local c = creatures[k]
-    if c and c.spare and PLAIN[c.kind] then
-      local x, y, z = besides(i, plan.n, c.kind)
-      if x and game.move_enemy(k, x, y, z) then
-        c.x, c.y, c.z, c.hx, c.hy, c.hz = x, y, z, x, y, z
-        mark(c)
-        return true
+  local order = {}
+  for n, kind in ipairs(kindsHere) do
+    local have = uses[kind] or 0
+    if kind ~= twin and have < (COURSES[course].most or KIND_MOST) then
+      order[#order + 1] = {kind = kind, n = n, cost = have + 1.5 * game.random()}
+    end
+  end
+  table.sort(order, function(a, b)
+    return a.cost < b.cost or (a.cost == b.cost and a.n < b.n)
+  end)
+  local places = {}   -- for a creature that walks, and for one that flies
+  for _, o in ipairs(order) do
+    local w = FLIES[o.kind] and 2 or 1
+    if not places[w] then
+      places[w] = {besides(i, w == 2)}
+    end
+    local x, y, z = places[w][1], places[w][2], places[w][3]
+    local c = x and fetch(o.kind, x, y, z, 28)
+    if c then
+      mark(c)
+      if game.random(5) == 1 then
+        hidden[#hidden + 1] = {kind = o.kind, x = x + 25, y = y, z = z}
       end
+      return true
     end
   end
   return false
 end
 
 -- One more creature in the middle of the longest part of the path without one. A part that has no place for one stays
--- empty. No such part is left, or no more creatures: false.
+-- empty. No such part is left: false.
 local function fillGap()
-  local from, len, run = 0, 0, 0
-  for i, q in ipairs(rail) do
-    run = (q.full or q.empty) and 0 or run + 1
-    if run > len then
-      from, len = i - run + 1, run
+  local gap = plan.gap
+  if not gap then
+    local from, len, run = 0, 0, 0
+    for i, q in ipairs(rail) do
+      run = (q.full or q.empty) and 0 or run + 1
+      if run > len then
+        from, len = i - run + 1, run
+      end
     end
-  end
-  if len < 6 or #kindsHere == 0 then
-    return false
-  end
-  for try = 0, 2 do
-    local i = from + len // 2 + (try % 2 == 0 and 1 or -1) * ((try + 1) // 2) * (len // 4)
-    if addNear(i) then
-      rail[i].full = true
-      return true
+    if len < 6 or #kindsHere == 0 then
+      return false
     end
+    gap = {from = from, len = len, try = 0}
+    plan.gap = gap
   end
-  for i = from + len // 3, from + len - 1 - len // 3 do
-    rail[i].empty = true
+  local i = gap.from + gap.len // 2 + (gap.try % 2 == 0 and 1 or -1) * ((gap.try + 1) // 2) * (gap.len // 4)
+  if addNear(i) then
+    rail[i].full = true
+    plan.gap = nil
+  elseif gap.try < 2 then
+    gap.try = gap.try + 1
+  else
+    for n = gap.from + gap.len // 3, gap.from + gap.len - 1 - gap.len // 3 do
+      rail[n].empty = true
+    end
+    plan.gap = nil
   end
   return true
 end
@@ -587,24 +533,34 @@ local function setTimes()
 end
 
 local function planStep()
-  if plan.step == "legs" then
-    if not nextLeg() then
-      plan.step = "curve"
-    end
-  elseif plan.step == "curve" then
-    exitLeg()
-    curve(plan.pts)
+  if plan.step == "path" then
+    curve(PATHS[course])
     setCreatures()
-    plan.step, plan.at, plan.n = "marks", 0, 0
-    plan.left = math.min(14, 28 - game.enemy_count())   -- the game holds 30
+    plan.step = "clear"
+  elseif plan.step == "clear" then
+    -- The level's own creatures go home. The script's are free for new places.
+    for _, q in ipairs(rail) do
+      q.full, q.empty = nil, nil
+    end
+    for k = 0, game.enemy_count() - 1 do
+      local h = homes[k]
+      if h and creatures[k] then
+        put(k, h[1], h[2], h[3])
+        addCreature(k, creatures[k].kind, h[1], h[2], h[3])
+      end
+    end
+    for _, k in ipairs(added) do
+      creatures[k].spare = true
+    end
+    hidden, uses = {}, {}
+    plan.step, plan.at = "marks", 0
   elseif plan.step == "marks" then
-    local c = creatures[plan.at]
-    if c then
-      mark(c)
+    if homes[plan.at] and creatures[plan.at] then
+      mark(creatures[plan.at])
     end
     plan.at = plan.at + 1
     if plan.at >= game.enemy_count() then
-      plan.step = #kindsHere > 0 and "gaps" or "times"
+      plan.step = "gaps"
     end
   elseif plan.step == "gaps" then
     if not fillGap() then
@@ -612,7 +568,7 @@ local function planStep()
     end
   elseif plan.step == "more" then
     -- The rest of them at even distances.
-    if #kindsHere > 0 and plan.at <= 10 then
+    if plan.at <= 10 then
       addNear(math.floor(#rail * (plan.at - 0.5) / 10) + 1)
       plan.at = plan.at + 1
     else
@@ -625,10 +581,21 @@ local function planStep()
   end
 end
 
+-- A creature that hunts a glove would sit in the camera. It stays KEEP units from the players, and within ROAM of
+-- its first place. Some walk off an edge and fall.
+local KEEP, ROAM = 120, 700
+
+local function astray(c, x, y, z)
+  return (x - c.hx) * (x - c.hx) + (z - c.hz) * (z - c.hz) > ROAM * ROAM or y - c.hy > ROAM or c.hy - y > ROAM
+end
+
 local function setState(c, state, tx, tz)
   local x, y, z, _, alive = game.enemy(c.k)
   if not x or not alive then
     return
+  end
+  if astray(c, x, y, z) then
+    x, y, z = c.hx, c.hy, c.hz
   end
   c.state, c.t, c.x, c.y, c.z, c.tx, c.tz = state, 0, x, y, z, tx, tz
   if DEBUG then
@@ -687,27 +654,26 @@ local function stepCreature(c)
     end
   elseif c.state == "dance" then
     local a = c.t * 0.35
-    game.move_enemy(c.k, x + 18 * math.sin(a), c.base + 10 * math.sin(a * 2) * math.sin(a * 2), z + 18 * math.cos(a))
+    put(c.k, x + 18 * math.sin(a), c.base + 10 * math.sin(a * 2) * math.sin(a * 2), z + 18 * math.cos(a))
     if c.t >= 100 then
       c.state = "idle"
-      game.move_enemy(c.k, x, c.base, z)
+      put(c.k, x, c.base, z)
     end
     return
   end
-  game.move_enemy(c.k, c.x, y, c.z)
+  put(c.k, c.x, y, c.z)
 end
-
--- A creature that hunts a glove would sit in the camera. It stays KEEP units from the players, and within ROAM of
--- its first place.
-local KEEP, ROAM = 120, 700
 
 local function keepAway(c)
   local x, y, z, _, alive = game.enemy(c.k)
   if not x or not alive then
     return
   end
-  if (x - c.hx) * (x - c.hx) + (z - c.hz) * (z - c.hz) > ROAM * ROAM then
-    game.move_enemy(c.k, c.hx, c.hy, c.hz)
+  if astray(c, x, y, z) then
+    if DEBUG then
+      game.log("photo-safari: kind " .. c.kind .. " goes home")
+    end
+    put(c.k, c.hx, c.hy, c.hz)
     return
   end
   for p = 0, 15 do
@@ -720,7 +686,7 @@ local function keepAway(c)
         if m < 1 then
           dx, dz, m = 1, 0, 1
         end
-        game.move_enemy(c.k, s.last[1] + dx / m * KEEP, y, s.last[3] + dz / m * KEEP)
+        put(c.k, s.last[1] + dx / m * KEEP, y, s.last[3] + dz / m * KEEP)
       end
       return
     end
@@ -934,8 +900,8 @@ end
 
 -- The ride's HUD: each player's film, score and item, and the camera's frame while it is up. The cross has a color of
 -- its own while a subject is in the frame, and another while the subject is centered. A picture fills the frame with
--- light for a moment, for the player who took it. The game draws 32 texts and boxes for all players together: the
--- frame has four sides for up to 4 players, two for up to 8, and one text for more.
+-- light for a moment, for the player who took it. An older game draws 32 texts and boxes for all players together:
+-- there the frame has four sides for up to 4 players, two for up to 8, and one text for more.
 local CROSS = {[0] = 0xFFFFFF, 0xFFD040, 0x40FF60}
 
 local function drawRide()
@@ -953,6 +919,9 @@ local function drawRide()
     return
   end
   hudSig = sig
+  if game.effect then
+    count = 1   -- a game with this call draws 96
+  end
   game.hud_clear()
   for p = 0, 15 do
     local s = players[p]
@@ -988,12 +957,10 @@ local function setMode(m)
   hudSig = ""
   game.hud_clear()
   page = 1
-  -- The report keeps the ride's view, from the path's end.
   local ride = m == "count" or m == "ride" or m == "report"
   for p = 0, 15 do
     local s = players[p]
     if s then
-      game.freeze(p, m ~= "count" and m ~= "ride")
       game.legend_show(p, true)
       -- On the ride a player is a prop. A prop's glove is a ghost: it can't die, and it answers the stick in the air.
       if ride then
@@ -1001,7 +968,12 @@ local function setMode(m)
       else
         game.disguise(p)
       end
-      if not ride and s.last then
+      if m == "report" then
+        -- The view back along the path, which is free.
+        local x, y, z = railAt(railLen)
+        local ax, ay, az = railAt(railLen - AHEAD)
+        game.camera(p, x, y, z, ax, ay, az)
+      elseif not ride and s.last then
         game.camera(p)
         game.to_start(p)
         s.last = nil
@@ -1032,7 +1004,6 @@ end
 
 local function startRide()
   starting = false
-  setCreatures()
   landings, bait, whistled, darkUntil, darkDone = {}, nil, false, nil, false
   for p = 0, 15 do
     local s = players[p]
@@ -1116,15 +1087,19 @@ local function endRide()
     bait = nil
   end
   game.hunter(0)
-  for _, c in pairs(creatures) do
-    c.state = "idle"
+  for k = 0, game.enemy_count() - 1 do
+    if creatures[k] then
+      creatures[k].state = "idle"
+    end
   end
   setMode("report")
+  sound(-1, "checkpoint")
 end
 
 -- An item lands: the bait draws the creatures near it, the popper makes them jump and run.
 local function land(l)
   game.log("photo-safari: " .. ITEM_NAME[l.item] .. " lands")
+  effect(l.item == 1 and "sparkles" or "burst", l.x, l.y + 15, l.z)
   if l.item == 1 then
     if bait then
       game.remove_pickup(bait.pk)
@@ -1154,10 +1129,7 @@ local function land(l)
     for n = #hidden, 1, -1 do
       local h = hidden[n]
       if (h.x - l.x) * (h.x - l.x) + (h.z - l.z) * (h.z - l.z) < BAIT_NEAR * BAIT_NEAR then
-        local k = game.spawn_enemy(h.kind, h.x, h.y, h.z)
-        if k then
-          addCreature(k, h.kind)
-        end
+        fetch(h.kind, h.x, h.y, h.z, 30)
         table.remove(hidden, n)
       end
     end
@@ -1351,23 +1323,26 @@ local function ridePlayer(p, s, dist, f)
       s.film = s.film - 1
       s.flash = true
       local shot = scorePicture(inFrame(ex, ey, ez, v), ex, ey, ez)
+      s.mark = shot and shot.times or 0
+      local noise = shot and "select" or "bad"
       if shot then
         game.log("photo-safari: player " .. (p + 1) .. " " .. KINDS[shot.i][2] .. " size " .. shot.size .. " pose "
                  .. shot.pose .. " *" .. shot.times .. " same kind " .. shot.others .. " score " .. shot.score)
       else
         game.log("photo-safari: player " .. (p + 1) .. " no subject")
       end
-      local text = shot and KINDS[shot.i][2] .. " " .. shot.score or ""
+      local text = shot and KINDS[shot.i][2] .. " " .. shot.score or "0"
       if shot and (not s.roll[shot.i] or shot.score > s.roll[shot.i].score) then
         s.roll[shot.i] = shot
         s.score = rollScore(s)
         if shot.score > best(shot.i) then
           text = text .. "   NEW BEST"
+          noise = "good"
         end
       end
       game.show(p, text, 30)
-    end
-    if not s.cam then
+      sound(p, noise)
+    elseif not s.cam then
       s.mark = 0
     elseif (f + p) % 4 == 0 then
       local main = subject(inFrame(ex, ey, ez, v), ex, ey, ez)
@@ -1391,6 +1366,7 @@ local function ridePlayer(p, s, dist, f)
     if (pressed(p, s, C_UP) or pressed(p, s, L)) and itemOpen(3) and s.wait == 0 then
       s.wait = 100
       whistled = true
+      sound(p, "life")
       for k = 0, game.enemy_count() - 1 do
         local c = creatures[k]
         if c and c.state == "idle" then
@@ -1425,9 +1401,11 @@ local function rideFrame(f)
           game.show(p, "" .. left // 20, 20)
         end
       end
+      sound(-1, "tick")
     end
     if left <= 0 then
       mode, modeAt = "ride", f
+      sound(-1, "start")
     end
   else
     dist = railDist(math.min(1, (f - modeAt) / rideFrames()))
@@ -1492,9 +1470,11 @@ local function menuFrame()
   end
   if move ~= 0 then
     sel = (sel - 1 + move) % 7 + 1
+    sound(-1, "tick")
     drawMenu()
   end
   if anyPressed(A) then
+    sound(-1, (sel == 7 or courseOpen(sel)) and "select" or "bad")
     if sel == 7 then
       setMode("album")
     elseif courseOpen(sel) then
@@ -1516,7 +1496,7 @@ function on_join(p)
     players[p].film = film()
     nextItem(players[p])
   end
-  game.freeze(p, not ride)
+  game.freeze(p, true)
   game.legend_show(p, true)
   if ride then
     game.disguise(p, game.props() - 1)
@@ -1535,6 +1515,9 @@ function on_frame()
     game.lock_exit(true)
     game.checkpoints(false)
     game.hide_names(true)
+    if game.tips then
+      game.tips(false)
+    end
   end
   sendAdds()
   for p = 0, 15 do
@@ -1555,8 +1538,8 @@ function on_frame()
     if game.session(15) ~= going and f < goingAt + 40 then
       return
     end
-    -- game.pod_next is the only call that moves the players, and the host takes it only while a pod race is on.
-    -- The race never starts: the players leave within a few frames. The screens are black until then.
+    -- The screens are black until the players leave. In a game without game.to_level only game.pod_next moves them, and
+    -- the host takes it only while a pod race is on. The race never starts: the players leave within a few frames.
     for p = 0, 15 do
       if players[p] then
         game.blind(p, true)
@@ -1564,16 +1547,20 @@ function on_frame()
     end
     clearBoard()
     legend({})
-    game.pod(true)
-    game.pod_next(COURSES[going].level)
+    if game.to_level then
+      game.to_level(COURSES[going].level)
+    else
+      game.pod(true)
+      game.pod_next(COURSES[going].level)
+    end
     return
   end
   if course and f >= OPENING and not plan then
-    for p = 0, 15 do
-      if players[p] and players[p].home and not plan then
-        startPlan(players[p].home[1], players[p].home[2], players[p].home[3])
-      end
+    -- Every ride has its own creatures: the draws start at a place that the session's seed and its clock give.
+    for _ = 1, (game.seed() ~ game.clock()) % 997 do
+      game.random()
     end
+    plan = {step = "path"}
   elseif plan and plan.step ~= "done" then
     planStep()
   end
@@ -1616,8 +1603,11 @@ function on_frame()
       page = page + 1
       if page > reportPages() then
         setMode("menu")
+        plan = {step = "clear"}
       else
         drawReport()
+        sound(-1, page == reportPages() and #unlocked > 0 and "life" or report[page] and report[page].new and "good"
+                  or "tick")
       end
     end
   end

@@ -254,10 +254,11 @@ static const char extra[] =
     "  if k then testProps = testProps + 1; return tDisguise(p, k) end\n"
     "  return tDisguise(p)\n"
     "end\n"
-    "testCams, testD0x, testD0z, testD1x, testD1z = 0, 0, 1, 0, 1\n"
+    "testCams, testD0x, testD0z, testD1x, testD1z, testLift, testOff = 0, 0, 1, 0, 1, 0, 0\n"
     "local tCamera = game.camera\n"
     "game.camera = function(p, x, y, z, ax, ay, az)\n"
     "  if not x then return tCamera(p) end\n"
+    "  if mode == 'report' then return tCamera(p, x, y, z, ax, ay, az) end\n"
     "  testCams = testCams + 1\n"
     "  if p == 0 then testD0x, testD0z = (ax - x) / 100, (az - z) / 100 end\n"
     "  if p == 1 then testD1x, testD1z = (ax - x) / 100, (az - z) / 100 end\n"
@@ -266,6 +267,15 @@ static const char extra[] =
     "local tFrame = on_frame\n"
     "function on_frame()\n"
     "  tFrame()\n"
+    "  local _, prop = game.prop_pos(0)\n"
+    "  local _, glove = game.pos(0)\n"
+    "  if prop and glove and prop - glove > testLift then testLift = prop - glove end\n"
+    "  for k, c in pairs(creatures) do\n"
+    "    local x, _, z, _, alive = game.enemy(k)\n"
+    "    if alive and (c.state == 'jump' or c.state == 'flee' or c.state == 'lured') then\n"
+    "      testOff = math.max(testOff, math.abs(x - c.x), math.abs(z - c.z))\n"
+    "    end\n"
+    "  end\n"
     "  testSum = 0\n"
     "  for k = 0, 12 do testSum = testSum + (game.session(k) or 0) end\n"
     "end\n";
@@ -282,9 +292,9 @@ static int both(const char *start) {
     return ok;
 }
 
-/* The first ride of 300 frames waits for the path, which the script makes in its first two seconds. */
+/* The first ride of 300 frames starts 60 frames after the choice. */
 static const press ridePlan[] = {
-    {0, 100, 103, A, 0},                          /* the menu: ATLANTIS */
+    {0, 124, 127, A, 0},                          /* the menu: ATLANTIS */
     {0, 185, 485, Z, 0},      {1, 185, 485, Z, 0}, /* the viewfinder is up */
     {0, 215, 217, A | Z, 0},  {1, 225, 227, A | Z, 0}, {0, 245, 247, A | Z, 0}, {1, 265, 267, A | Z, 0},
     {0, 275, 277, B | Z, 0},                      /* bait */
@@ -321,6 +331,9 @@ static void ride(Engine *e, const void *boot, const char *script) {
     /* With x to the right and z toward the viewer, the right of a direction (x, z) is (-z, x). */
     right = G64LuaGlobal("testD0z") * G64LuaGlobal("testD1x") - G64LuaGlobal("testD0x") * G64LuaGlobal("testD1z");
     check(right > 0, "the stick to the right turns the camera to the right");
+    snprintf(text, sizeof text, "the shutter button leaves the view's height as it is (%.0f units higher)",
+             G64LuaGlobal("testLift"));
+    check(G64LuaGlobal("testLift") == 0, text);
     shots = G64LuaGlobal("testShots");
     none = G64LuaGlobal("testNone");
     snprintf(text, sizeof text, "pictures: %.0f with a subject, %.0f without", shots, none);
@@ -330,6 +343,9 @@ static void ride(Engine *e, const void *boot, const char *script) {
              G64LuaGlobal("testBait"), G64LuaGlobal("testPop"), G64LuaGlobal("testLured"),
              G64LuaGlobal("testFeed"), G64LuaGlobal("testJump"), G64LuaGlobal("testDance"));
     check(G64LuaGlobal("testBait") == 1 && G64LuaGlobal("testPop") == 1 && G64LuaGlobal("testDance") > 0, text);
+    snprintf(text, sizeof text, "the script's creatures are where it puts them (%.0f units off)",
+             G64LuaGlobal("testOff"));
+    check(G64LuaGlobal("testOff") < 1, text);
     run(120);
     check(both("REPORT"), "the ride ends with the report in both games");
     in_game(0);
