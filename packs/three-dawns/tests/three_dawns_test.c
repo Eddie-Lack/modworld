@@ -197,7 +197,7 @@ static int in_town(void) {
 /* The test's lines. The script's locals are in reach: these lines are the end of the same file. */
 static const char extra[] =
     "\ntLoop, tKeep, tCycle, tPurse, tBank, tEnd, tFalls, tTime, tHalf, tGo, tWorn, tSlow = 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0\n"
-    "tMark, tProwler, tStalker, tTint, tFar, tHealth = -1, -1, 0, 0, -1, 3\n"
+    "tMark, tProwler, tStalker, tTint, tFar, tHealth, tAway = -1, -1, 0, 0, -1, 3, 0\n"
     "local testFrame, testDone = on_frame, 0\n"
     "function on_frame()\n"
     "  local c = game.option(15, \"_TEST\", 0, 0, 1000000, 1)\n"
@@ -211,6 +211,8 @@ static const char extra[] =
     "    if c == 500 then on_checkpoint(0) end\n"
     "    if c == 600 and markGarib then game.place(0, markX, markY, markZ) end\n"
     "    if c == 700 and prowler then on_enemy_death(prowler, 0) end\n"
+    "    if c == 800 then local x, y, z = game.hunter_pos(0); safe[0] = nil; game.place(0, x, y, z) end\n"
+    "    if c == 900 then give(CYCLE, 0) end\n"
     "  end\n"
     "  testFrame()\n"
     "  tLoop, tKeep, tCycle, tPurse, tBank, tEnd, tFalls = val(LOOP), val(KEEP), val(CYCLE), val(PURSE), val(BANK), val(END), val(FALLS)\n"
@@ -226,6 +228,7 @@ static const char extra[] =
     "    end\n"
     "  end\n"
     "  tHealth = game.health(0) or tHealth\n"
+    "  tAway = stalkerNext - game.frame()\n"
     "  tTime, tHalf, tGo, tWorn, tSlow = elapsed(), half_of(elapsed()), val(GO), val(WORN), val(SLOW)\n"
     "end\n";
 
@@ -362,6 +365,10 @@ int main(int argc, char **argv) {
               value("tKeep") == 129 && value("tBank") == 70,
           text);
 
+    command(900);
+    tap(L_BUTTON);
+    check(on_screen("GO ATLANTIS*") && !on_screen("LAIR"), "a walked path whose crystal is held has no LAIR row");
+    tap(L_BUTTON);
     command(101);
     menu(6, 1, 0);
     run(150);
@@ -371,6 +378,10 @@ int main(int argc, char **argv) {
     snprintf(text, sizeof text, "the stalker starts %.0f from the nearest player; player 0 has %.0f hearts", value("tFar"),
              value("tHealth"));
     check(value("tFar") >= 450 && value("tHealth") == 3, text);
+    command(800);
+    snprintf(text, sizeof text, "the stalker's touch takes one heart (%.0f left) and ends it (%.0f, back in %.0f frames)",
+             value("tHealth"), value("tStalker"), value("tAway"));
+    check(value("tHealth") == 2 && value("tStalker") == 0 && value("tAway") > 0, text);
     command(600);
     snprintf(text, sizeof text, "the blue garib taken at night gives the charm SWIFT: keep %.0f", value("tKeep"));
     check(value("tKeep") == 129 + 16, text);
@@ -438,13 +449,18 @@ int main(int argc, char **argv) {
 
     menu(0, 2, 0);
     run(200);
-    check(in_town() && value("tEnd") == 0 && value("tLoop") == 3, "DAWN after the win starts a new loop");
+    snprintf(text, sizeof text, "DAWN after the win starts a new loop without the crystals: keep %.0f", value("tKeep"));
+    check(in_town() && value("tEnd") == 0 && value("tLoop") == 3 && value("tKeep") == 496, text);
+    command(900);
+    tap(L_BUTTON);
+    check(on_screen("LAIR ATLANTIS") && !on_screen("GO ATLANTIS"), "by day a walked path's row leads to the lair");
+    tap(L_BUTTON);
     command(400);
     run(250);
     snprintf(text, sizeof text, "the three days run out: falls %.0f, loop %.0f, time %.0f, keep %.0f", value("tFalls"),
              value("tLoop"), value("tTime"), value("tKeep"));
     check(in_town() && value("tFalls") == a + 1 && value("tLoop") == 4 && value("tTime") < 300 &&
-              value("tKeep") == 433 + 64 + 14,
+              value("tKeep") == 496,
           text);
 
     {

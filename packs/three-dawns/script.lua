@@ -1,16 +1,17 @@
 -- Three Dawns: a time-loop adventure. The sky falls after three days. The players win four crystals from four
 -- regions, climb the tower on the last night and beat what waits there. One loop is too short for all of it. A
 -- return to the first dawn starts the three days again: it takes the garibs carried and the loop's own progress,
--- and keeps the crystals, the charms and the bank.
+-- and keeps the crystals, the charms and the bank. Once the tower is won, a return takes the crystals too.
 --
 -- How it is made:
 --   - The time is the session's clock (game.clock), which counts on through every level. The session's values hold
 --     the loop's start and what slow time and skipped time changed. Every level's script reads the same time.
 --   - The town is the hub. The players travel from a menu on L. A region is a path level and then its lair, a boss
 --     level. The lair's end gives the region's crystal.
---   - A script can't send players to a level by a call of its own. game.pod_next can, while a pod race is on. The
---     script turns a race on for the few frames of the move, behind a black screen.
+--   - game.to_level sends the players to a level. An older game lacks it: there game.pod_next does, while a pod race
+--     is on, so the script turns a race on for the few frames of the move, behind a black screen.
 --   - Five notes name a place and a time. Each gives a charm, which is kept.
+--   - An older game also lacks the sounds, the bursts, and the calls that hide Mr Tip and one player's name.
 
 -- The hub's stages are levels 0 to 7. Level 0 opens with the game's own scene and Mr Tip's box, so the script doesn't
 -- lead there. The town is level 1 without a crystal and one stage brighter with each. The win leads to level 7.
@@ -18,8 +19,8 @@ local TOWN = 0
 local FIRST_TOWN, WON_TOWN = 1, 7
 local TOWER = 33
 local REGIONS = {
-  -- haze: night and the last hours draw a haze there. Elsewhere it would hide the ground or part from the sky with a
-  -- hard edge.
+  -- haze: night, the last hours and the fall draw a haze there. Elsewhere it would hide the ground or part from the
+  -- sky with a hard edge.
   -- For the bots. slam: the switch that opens the way to the exit. from: a place past a puzzle that they can't solve.
   { name = "ATLANTIS", path = 10, lair = 13, haze = true, slam = { 79, 160, -2471 } },
   { name = "CARNIVAL", path = 15, lair = 18, from = { 1031, 15, -300 } },
@@ -73,24 +74,49 @@ local zHeld = {}
 --
 -- game.add_session changes a value a few frames later. The script counts what it has asked for, and reads each
 -- value with those amounts added.
-local base, asked, outbox, quiet = {}, {}, {}, {}
-for k = 0, 14 do
-  base[k], asked[k], quiet[k] = game.session(k), {}, 0
-end
-
-local function val(k)
-  local v = base[k]
-  for _, d in ipairs(asked[k]) do
-    v = v + d
+local val, add, sync
+do
+  local base, asked, outbox, quiet = {}, {}, {}, {}
+  for k = 0, 14 do
+    base[k], asked[k], quiet[k] = game.session(k), {}, 0
   end
-  return v
-end
 
-local function add(k, n)
-  if n ~= 0 then
-    table.insert(asked[k], n)
-    table.insert(outbox, { k, n })
-    quiet[k] = 0
+  function val(k)
+    local v = base[k]
+    for _, d in ipairs(asked[k]) do
+      v = v + d
+    end
+    return v
+  end
+
+  function add(k, n)
+    if n ~= 0 then
+      table.insert(asked[k], n)
+      table.insert(outbox, { k, n })
+      quiet[k] = 0
+    end
+  end
+
+  -- Sends the requests, and takes each value's change off the amounts asked for, oldest first.
+  function sync()
+    while outbox[1] and game.add_session(outbox[1][1], outbox[1][2]) do
+      table.remove(outbox, 1)
+    end
+    for k = 0, 14 do
+      local v = game.session(k)
+      local diff = v - base[k]
+      quiet[k] = quiet[k] + 1
+      if diff ~= 0 then
+        quiet[k] = 0
+        while diff ~= 0 and asked[k][1] do
+          diff = diff - table.remove(asked[k], 1)
+        end
+        base[k] = v
+      elseif quiet[k] > 200 and asked[k][1] and #outbox == 0 then
+        -- Amounts that summed to nothing changed nothing.
+        asked[k] = {}
+      end
+    end
   end
 end
 
@@ -105,28 +131,6 @@ end
 local function give(k, bit)
   if not has(k, bit) then
     add(k, 1 << bit)
-  end
-end
-
--- Sends the requests, and takes each value's change off the amounts asked for, oldest first.
-local function sync()
-  while outbox[1] and game.add_session(outbox[1][1], outbox[1][2]) do
-    table.remove(outbox, 1)
-  end
-  for k = 0, 14 do
-    local v = game.session(k)
-    local diff = v - base[k]
-    quiet[k] = quiet[k] + 1
-    if diff ~= 0 then
-      quiet[k] = 0
-      while diff ~= 0 and asked[k][1] do
-        diff = diff - table.remove(asked[k], 1)
-      end
-      base[k] = v
-    elseif quiet[k] > 200 and asked[k][1] and #outbox == 0 then
-      -- Amounts that summed to nothing changed nothing.
-      asked[k] = {}
-    end
   end
 end
 
@@ -214,6 +218,19 @@ local function players()
   return list
 end
 
+-- The calls that an older game lacks.
+local function sound(p, kind)
+  if game.sound then
+    game.sound(p, kind)
+  end
+end
+
+local function effect(kind, x, y, z)
+  if game.effect and x then
+    game.effect(kind, x, y, z)
+  end
+end
+
 -- An open menu stays clear of these lines.
 local owner = nil       -- the player whose menu is open
 local function show_all(text, frames)
@@ -228,6 +245,7 @@ local function give_charm(c)
   if not has_charm(c) then
     give(KEEP, 3 + c)
     show_all("CHARM: " .. CHARMS[c], 100)
+    sound(-1, "life")
   end
 end
 
@@ -249,6 +267,10 @@ local function dawn(fell)
   set(SKIP, 0)
   set(PURSE, 0)
   set(CYCLE, 0)
+  if val(END) == 2 then
+    -- A won loop's crystals go, and the next one needs them again.
+    add(KEEP, -(val(KEEP) & 15))
+  end
   set(END, 0)
   set(STOP, 0)
   add(LOOP, 1)
@@ -295,6 +317,7 @@ local function arrive()
     for r, region in ipairs(REGIONS) do
       if from == region.lair and inTown and has(KEEP, r - 1) then
         show_all("CRYSTAL " .. crystal_count() .. "/" .. crystals_needed(), 140)
+        sound(-1, "good")
       end
     end
   elseif go == 0 and from >= 0 and from ~= level and not (inTown and is_town(from)) then
@@ -317,6 +340,7 @@ local wasActive = false  -- the note was open in the frame before
 local markX, markY, markZ = 0, 0, 0
 local prowler = nil      -- the note's enemy, by its number
 local prowlerTried = false
+local PROWLER_FLASH = 12  -- frames from one blue flash at the prowler to the next
 local tinted = 0         -- the marked garib's color, or 0 for its own
 for _, note in ipairs(NOTES) do
   if note.level == level then
@@ -354,6 +378,7 @@ local function note_done(note)
     if not has(CYCLE, LANTERN_BIT) then
       give(CYCLE, LANTERN_BIT)
       show_all("LANTERN", 100)
+      sound(-1, "good")
     end
   else
     give_charm(note.charm)
@@ -365,6 +390,16 @@ local function note_open(note)
     return not has_charm(note.charm) and not has(CYCLE, LANTERN_BIT)
   end
   return not has_charm(note.charm)
+end
+
+-- Whether a region's note is open in this half day.
+local function path_note(region, half)
+  for _, note in ipairs(NOTES) do
+    if note.level == region.path and note.half == half and note_open(note) then
+      return true
+    end
+  end
+  return false
 end
 
 -- A note's enemy: the first of the level's own kinds that the level takes, above the marked garib.
@@ -408,19 +443,27 @@ local function notes_frame(half)
       game.remove_enemy(prowler)
       prowler = nil
     end
+    if prowler and game.frame() % PROWLER_FLASH == 0 then
+      local x, y, z, _, alive = game.enemy(prowler)
+      if alive then
+        effect("flash", x, y, z)
+      end
+    end
     -- A level that takes no enemy marks a garib in the enemy's place.
     if prowlerTried and not prowler then
       kind = "garib"
     end
   end
-  if kind == "garib" or kind == "lantern" then
+  -- Without the flashes, the garib under the prowler shows where it is.
+  if kind ~= "gate" and not (prowler and game.effect) then
     local tint = active and (game.frame() // 8 % 2 == 0 and BLUE or PALE) or 0
     if tint ~= tinted then
       tinted = tint
       game.tint_garib(markGarib, active and tint or 0xFFFFFF)
     end
     local _, _, _, there = game.garib(markGarib)
-    if markWas and not there and active then
+    if markWas and not there and active and kind ~= "enemy" then
+      effect("stars", markX, markY, markZ)
       note_done(noteNow)
     end
     markWas = there == true
@@ -429,6 +472,7 @@ end
 
 function on_enemy_death(k, p)
   if prowler and k == prowler and noteNow and half_of(elapsed()) == noteNow.half then
+    effect("stars", game.enemy(k))
     prowler = nil
     note_done(noteNow)
   end
@@ -509,6 +553,9 @@ local function rows()
   end }
   if inTown then
     list[#list + 1] = { "BANK " .. val(BANK) .. " + " .. val(PURSE), function()
+      if val(PURSE) > 0 then
+        sound(-1, "pickup")
+      end
       add(BANK, val(PURSE))
       set(PURSE, 0)
     end }
@@ -517,14 +564,20 @@ local function rows()
         give_charm(CALM)
       end }
     end
+    -- A walked path's row gives way to its lair's. While the region's note is open, both are there.
     for r, region in ipairs(REGIONS) do
-      local to = region.path
-      if has(CYCLE, r - 1) and not has(KEEP, r - 1) then
-        to = region.lair
+      local kept = has(KEEP, r - 1)
+      local lair = has(CYCLE, r - 1) and not kept
+      if not lair or path_note(region, half_of(e)) then
+        list[#list + 1] = { "GO " .. region.name .. (kept and "*" or ""), function()
+          travel(region.path)
+        end }
       end
-      list[#list + 1] = { "GO " .. region.name .. (has(KEEP, r - 1) and "*" or ""), function()
-        travel(to)
-      end }
+      if lair then
+        list[#list + 1] = { "LAIR " .. region.name, function()
+          travel(region.lair)
+        end }
+      end
     end
     if running and last_hours(e) and crystal_count() >= crystals_needed() then
       list[#list + 1] = { "TOWER", function()
@@ -541,9 +594,21 @@ local function rows()
   return list
 end
 
+-- The others' name tags would lie on an open menu. An older game can only hide every name.
+local function hide_tags(on)
+  if game.hide_name then
+    for p = 0, 15 do
+      game.hide_name(p, on and p ~= owner)
+    end
+  else
+    game.hide_names(on)
+  end
+end
+
 function close_menu()
   if owner then
     game.freeze(owner, false)
+    hide_tags(false)
     owner = nil
     sure = false
     page = "menu"
@@ -586,11 +651,14 @@ local function menu_frame(moving)
       owner, cursor, sure, page = p, 1, false, "menu"
       game.show(p, "")
       game.freeze(p, true)
+      hide_tags(true)
+      sound(p, "select")
     elseif owner == p and pressed & L_BUTTON ~= 0 then
       close_menu()
     elseif owner == p and page == "notes" then
       if pressed & (A_BUTTON | B_BUTTON) ~= 0 then
         page = "menu"
+        sound(p, "select")
       end
     elseif owner == p then
       local list = rows()
@@ -598,6 +666,9 @@ local function menu_frame(moving)
         cursor, sure = cursor - 1, false
       elseif pressed & DOWN ~= 0 then
         cursor, sure = cursor + 1, false
+      end
+      if pressed & (UP | DOWN) ~= 0 then
+        sound(p, "tick")
       end
       if cursor < 1 then
         cursor = #list
@@ -607,6 +678,7 @@ local function menu_frame(moving)
       if pressed & B_BUTTON ~= 0 then
         close_menu()
       elseif pressed & A_BUTTON ~= 0 then
+        sound(p, "select")
         list[cursor][2]()
       end
     end
@@ -619,9 +691,15 @@ local fogOn, stalker, viewOn = 0, false, ""
 local redraw = false       -- the view changed: the screen's items follow in the same frame
 local boosted = {}
 local safe = {}            -- by player: the frame until which the stalker's touch does nothing
-local SAFE_FRAMES = 60     -- after a death, a touch, and the stalker's own start
-local STALKER_AFTER = 100  -- frames in a level before the stalker starts
-local STALKER_NEAR = 500   -- how far from every player it starts at least
+local STALKER = {
+  after = 100,   -- frames in a level before it starts
+  again = 200,   -- frames from its touch until it starts again
+  near = 500,    -- how far from every player it starts at least
+  safe = 60,     -- frames without harm after a death and after its start
+  flash = 12,    -- frames of the red flash after its touch
+}
+local stalkerNext = STALKER.after  -- the frame from which it may start
+local struck, struckEnd = nil, 0  -- the player it touched last, and the end of their red flash
 local FALL_FRAMES = 200    -- the loop's last 10 seconds
 
 local onPath, hazy = false, false
@@ -644,7 +722,7 @@ local function stalker_place(list)
         d = d and math.min(d, dp) or dp
       end
     end
-    if d and d >= STALKER_NEAR * STALKER_NEAR and (not bx or d < best) then
+    if d and d >= STALKER.near * STALKER.near and (not bx or d < best) then
       bx, by, bz, best = x, y, z, d
     end
   end
@@ -664,14 +742,40 @@ local function blend(a, b, t)
   return c
 end
 
+-- A burst in the air near the players, each time beside the next one of them.
+local function burst_near(kind, turn, far, low, high)
+  local list = players()
+  local x, y, z = game.pos(list[turn % #list + 1])
+  if x then
+    x, z = x + game.random(-far, far), z + game.random(-far, far)
+    effect(kind, x, (game.ground(x, y + 60, z) or y) + game.random(low, high), z)
+  end
+end
+
+-- The last seconds: bursts fall around the players, and each second sounds.
+local fellAt = 0
+local function falling_sky(left)
+  -- In slow time the same count stands for three frames.
+  if left == fellAt then
+    return
+  end
+  fellAt = left
+  if left % 20 == 0 then
+    sound(-1, left <= 60 and "boom" or "tick")
+  end
+  if left % 8 == 0 then
+    burst_near("burst", left // 8, 150, 10, 10)
+  end
+end
+
 local function world_frame(e, half)
   local running = val(END) == 0
   local night = half % 2 == 1 and running
   local last = running and last_hours(e)
   local left = running and 3 * day_length() - e or FALL_FRAMES
-  -- In the last seconds a haze closes in and brightens everywhere.
+  -- In the last seconds the haze closes in and brightens. Everywhere else the picture alone does (draw).
   local wantFog = 0
-  if left < FALL_FRAMES then
+  if left < FALL_FRAMES and (hazy or inTown) then
     wantFog = 3 + math.max(left, 0) // 4
   elseif hazy and last then
     wantFog = 2
@@ -711,21 +815,25 @@ local function world_frame(e, half)
       game.view(viewOn)
     end
   end
-  -- The stalker hunts on a path at night. Its touch hurts. The charm CALM keeps it away.
+  if left < FALL_FRAMES and left > 0 then
+    falling_sky(left)
+  end
+  -- The stalker hunts on a path at night. Its touch hurts and ends it, and after a while it starts again far away. The
+  -- charm CALM keeps it away.
   local wantStalker = night and onPath and stalker_on() and val(WORN) ~= CALM
   local list, now = players(), game.frame()
   for _, p in ipairs(list) do
     if game.dying(p) then
-      safe[p] = now + SAFE_FRAMES
+      safe[p] = now + STALKER.safe
     end
   end
-  if wantStalker and not stalker and now >= STALKER_AFTER and now % 10 == 0 then
+  if wantStalker and not stalker and now >= stalkerNext and now % 10 == 0 then
     local x, y, z = stalker_place(list)
     if x then
       game.hunter(0, half // 2 + 1, x, y, z, 0)
       stalker = true
       for _, p in ipairs(list) do
-        safe[p] = now + SAFE_FRAMES
+        safe[p] = now + STALKER.safe
       end
     end
   elseif not wantStalker and stalker then
@@ -734,9 +842,14 @@ local function world_frame(e, half)
   end
   if stalker then
     local p = game.hunter_touch(0)
-    if p and now >= (safe[p] or 0) then
-      safe[p] = now + SAFE_FRAMES
-      game.hurt(p)
+    if p then
+      effect("burst", game.hunter_pos(0))
+      game.hunter(0)
+      stalker, stalkerNext = false, now + STALKER.again
+      if now >= (safe[p] or 0) then
+        struck, struckEnd = p, now + STALKER.flash
+        game.hurt(p)
+      end
     end
   end
   local worn = val(WORN)
@@ -765,15 +878,19 @@ local HALF_NAMES = { "DAY 1", "NIGHT 1", "DAY 2", "NIGHT 2", "DAY 3", "NIGHT 3" 
 local function draw(e, half)
   game.hud_clear()
   local total = 3 * day_length()
-  if val(END) == 0 and total - e < 60 and e < total then
-    game.hud_box(-1, 160, 120, 320, 240, 0xFF4010, 255 - (total - e) * 4)
-  elseif viewOn == "shake" then
-    -- One view at a time: a box stands in for the last hours' red picture while the ground shakes.
-    game.hud_box(-1, 160, 120, 320, 240, 0x902010, 90)
+  if viewOn == "shake" and e < total then
+    -- One view at a time: a box stands in for the last hours' red picture while the ground shakes. It burns brighter
+    -- through the last seconds.
+    local t = math.max(1 - (total - e) / FALL_FRAMES, 0)
+    game.hud_box(-1, 160, 120, 320, 240, blend(0x902010, 0xFF4010, t), 90 + math.floor(165 * t * t))
+  end
+  local flash = struckEnd - game.frame()
+  if struck and flash > 0 then
+    game.hud_box(struck, 160, 120, 320, 240, 0xFF0000, 160 * flash // STALKER.flash)
   end
   game.hud_box(-1, 160, 214, 132, 36, 0x101828, 180)
   if val(END) == 2 then
-    game.hud_text(-1, 160, 203, "NEW DAY", 0xFFE080)
+    game.hud_text(-1, 160, 206, "NEW DAY", 0xFFE080)
     if wonNow and game.frame() < 240 then
       game.hud_text(-1, 160, 80, "NEW DAY", 0xFFE080, 3)
       game.hud_text(-1, 160, 110, "LOOP " .. val(LOOP), 0xFFFFFF, 2)
@@ -785,7 +902,7 @@ local function draw(e, half)
     elseif val(SLOW) > 0 then
       text = text .. "  SLOW"
     end
-    game.hud_text(-1, 160, 203, text, half % 2 == 1 and 0xD8E0FF or 0xFFE080)
+    game.hud_text(-1, 160, 206, text, half % 2 == 1 and 0xD8E0FF or 0xFFE080)
     -- The bar of the three days, with a mark at each dawn and dusk.
     local w = math.min(e, total) * 120 // total
     game.hud_box(-1, 160, 213, 120, 3, 0x404040, 255)
@@ -840,9 +957,11 @@ local JUMP_LONG, DROP = 95, 190   -- a single jump's length, and the deepest dro
 local STEEP = 7                   -- the rise over 6 units from which the ground is steep
 local MAP_CELLS = 5000
 local BUILD_CELLS, SEARCH_CELLS = 14, 250  -- the work of one frame
-local GARIB_TIME = 1300           -- frames on a path before the bots go to the exit
-local PATH_TIME, LAIR_TIME = 2600, 1200    -- frames before they leave without it
-local IDLE_TIME = 500             -- frames without a garib before they leave a path with no way to its exit
+local BOT_TIME = {
+  garibs = 1300,                  -- frames on a path before the bots go to the exit
+  path = 2600, lair = 1200,       -- frames before they leave without it
+  idle = 500,                     -- frames without a garib before they leave a path with no way to its exit
+}
 local DIRS = { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 }, { 1, 1 }, { -1, 1 }, { -1, -1 }, { 1, -1 } }
 
 local mapX, mapY, mapZ = nil, 0, 0  -- where the map begins
@@ -984,8 +1103,12 @@ local function find_goals()
   for _ = 1, math.min(count, 10) do
     garibNext = (garibNext + 1) % count
     if not garibCell[garibNext] then
+      -- A cell far under a garib or on a ledge over it doesn't count. The map may still grow a better one.
       local x, y, z = game.garib(garibNext)
-      garibCell[garibNext] = x and cell_near(x, y, z, 1)
+      local k = x and cell_near(x, y, z, 1)
+      if k and y - cellY[k] < 80 and cellY[k] - y < 20 then
+        garibCell[garibNext] = k
+      end
     end
   end
   goals, goalCount = {}, 0
@@ -1002,7 +1125,7 @@ local function find_goals()
     end
   end
   local x, y, z = game.exit_pos()
-  local out = x and game.frame() > GARIB_TIME and cell_near(x, y, z, 1)
+  local out = x and game.frame() > BOT_TIME.garibs and cell_near(x, y, z, 1)
   wayOut = out or nil
   for k = 0, game.garib_count() - 1 do
     local gx, gy, gz, there = game.garib(k)
@@ -1126,11 +1249,20 @@ local function walk_bot(p)
   end
   if from and is_near(x, z, startX, startZ, 90) then
     if game.frame() > 60 then
+      -- The game's camera would fly after the bot for seconds. It goes on from where the script's was.
       game.place(p, from[1], from[2] + 20, from[3])
+      game.camera(p, from[1], from[2] + 90, from[3] + 180, from[1], from[2] + 20, from[3])
+      w.camera = 3
       drop_way(w, false)
     end
     game.press(p)
     return
+  end
+  if w.camera then
+    w.camera = w.camera > 1 and w.camera - 1 or nil
+    if not w.camera then
+      game.camera(p)
+    end
   end
   if not w.way then
     w.rest = w.rest - 1
@@ -1168,7 +1300,9 @@ local function walk_bot(p)
     end
     if not there or w.since > 80 or what == EXIT and switch then
       if there then
-        bad[w.way[#w.way]] = (bad[w.way[#w.way]] or 0) + 1
+        -- A garib out of reach over this cell, often over a ledge: the cell counts as bad after the second try.
+        bad[w.way[#w.way]] = (bad[w.way[#w.way]] or 0) + 2
+        rested[what] = game.frame() + 600
       end
       drop_way(w, false)
       game.press(p)
@@ -1215,18 +1349,16 @@ end
 local botWant, botTime, botNext = nil, 0, 0
 local botRow = 0
 
-local function best_region(half)
-  for r, region in ipairs(REGIONS) do
-    for _, note in ipairs(NOTES) do
-      if note.level == region.path and note.half == half and note_open(note) then
-        return region
-      end
+local function region_row(half)
+  for _, region in ipairs(REGIONS) do
+    if path_note(region, half) then
+      return "GO " .. region.name
     end
   end
   for n = 0, 3 do
     local r = (half + n) % 4 + 1
     if not has(KEEP, r - 1) then
-      return REGIONS[r]
+      return (has(CYCLE, r - 1) and "LAIR " or "GO ") .. REGIONS[r].name
     end
   end
 end
@@ -1237,8 +1369,8 @@ local function bot_plan(e, half)
   end
   if not inTown then
     local now = game.frame()
-    local late = now > (onPath and PATH_TIME or LAIR_TIME)
-      or onPath and now > GARIB_TIME and not wayOut and now - lastGarib > IDLE_TIME
+    local late = now > (onPath and BOT_TIME.path or BOT_TIME.lair)
+      or onPath and now > BOT_TIME.garibs and not wayOut and now - lastGarib > BOT_TIME.idle
     if botRow == 0 then
       botRow = 1
       return "NOTES"
@@ -1256,8 +1388,7 @@ local function bot_plan(e, half)
   elseif crystal_count() >= crystals_needed() then
     return last_hours(e) and "TOWER" or "SKIP"
   end
-  local region = best_region(half)
-  return region and "GO " .. region.name or "SKIP"
+  return region_row(half) or "SKIP"
 end
 
 local function bot_frame(moving, e, half)
@@ -1336,6 +1467,10 @@ function before_exit(p, kind)
 end
 
 function on_start()
+  -- Mr Tip's box would stop a player while the time runs.
+  if game.tips then
+    game.tips(false)
+  end
   game.pause_row("hub", false)
 end
 
@@ -1347,13 +1482,17 @@ function on_frame()
   local go = val(GO)
   local moving = go > 0 and go - 1 ~= level
   if moving then
-    -- On the way: a black screen. Once the host has the request, a pod race carries the call that moves everyone.
+    -- On the way: a black screen, until the host has the request and moves everyone.
     for _, p in ipairs(players()) do
       game.blind(p, true)
     end
     if game.session(GO) == go then
-      game.pod(true, 1)
-      game.pod_next(go - 1)
+      if game.to_level then
+        game.to_level(go - 1)
+      else
+        game.pod(true, 1)
+        game.pod_next(go - 1)
+      end
     end
   end
   local e = elapsed()
@@ -1384,6 +1523,7 @@ function on_frame()
     elseif lastHalf ~= half and val(END) == 0 and (lastHalf or e % (day_length() // 2) < 100) then
       local name = half % 2 == 0 and "DAWN OF DAY " or "NIGHT OF DAY "
       show_all(name .. (half // 2 + 1) .. "\n" .. hours_left(e) .. " HOURS LEFT", 100)
+      sound(-1, "checkpoint")
     end
     lastHalf = half
     if inTown and val(BANK) >= BANK_GOAL then
@@ -1391,11 +1531,18 @@ function on_frame()
     end
     notes_frame(half)
     world_frame(e, half)
+    if wonNow and game.frame() >= 40 and game.frame() < 240 and game.frame() % 5 == 0 then
+      local turn = game.frame() // 5
+      burst_near(turn % 2 == 0 and "burst" or "flash", turn, 70, 30, 90)
+      if turn % 12 == 0 then
+        sound(-1, "life")
+      end
+    end
   end
   local falling = fall ~= nil or val(END) == 0 and 3 * day_length() - e < FALL_FRAMES
   menu_frame(moving or falling)
   bot_frame(moving or fall ~= nil, e, half)
-  if owner or falling or redraw or game.frame() % 5 == 0 then
+  if owner or falling or redraw or game.frame() <= struckEnd or game.frame() % 5 == 0 then
     redraw = false
     draw(e, half)
   end
