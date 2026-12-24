@@ -1171,6 +1171,28 @@ local function phase_final()
   if phaseTime > 440 then start_round() end
 end
 
+-- The computer's players (the Debug menu's Bots). A bot plays the club and the line that its turn starts with. It
+-- stops the meter at the power the way needs, and again at the line.
+local function bot_frame()
+  for p = 0, 15 do
+    if game.has_player(p) and game.bot(p) then
+      local buttons = 0
+      if p == turn and phase == AIM then
+        if phaseTime >= 20 then buttons = A end
+      elseif p == turn and phase == SWING then
+        local need = (aimDist / 16.7 + 6) / CLUBS[club].carry
+        if club ~= PUTTER then need = aimDist / (CLUBS[club].carry * LIE_CARRY[lie_of(p)][CLUBS[club].class]) end
+        if meter == 1 then
+          if (meterTime + 1) / RISE >= need then buttons = A end
+        elseif power * RISE - meterTime - 1 < 1 and (prevButtons[p] or 0) & A == 0 then
+          buttons = A
+        end
+      end
+      game.press(p, buttons)
+    end
+  end
+end
+
 -- For the tests: a player's strokes over the round so far, and their count in the format.
 function golf_total(p)
   return (total(p))
@@ -1254,6 +1276,7 @@ function on_frame()
   for p = 0, 15 do
     if game.has_player(p) then prevButtons[p] = game.buttons(p) or 0 end
   end
+  bot_frame()
   golf_phase, golf_hole, golf_turn, golf_played = phase, hole, turn, played
   golf_strokes = (turn >= 0 and strokes[turn]) or 0
   golf_total0 = total(0)
