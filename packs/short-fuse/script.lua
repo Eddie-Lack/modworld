@@ -287,10 +287,12 @@ local function ground(x, y, z)
   return game.ground(x, y + 40, z)
 end
 
-local function parkY(id) return floorY - 2500 - id * 12 end
+-- An enemy that isn't in use waits under the floor. Much deeper, TEMPLE would go on showing it at its old place.
+local PARK = 600
+local function parkY(id) return floorY - PARK - id * 12 end
 
 local function addEnemy(kind, list)
-  local id = game.spawn_enemy(kind, arena.x, floorY - 2500, arena.z)
+  local id = game.spawn_enemy(kind, arena.x, floorY - PARK, arena.z)
   if id then
     game.move_enemy(id, arena.x, parkY(id), arena.z)
     poolKind[id] = kind
