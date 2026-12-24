@@ -46,7 +46,9 @@ end
 
 local SETUP = 110         -- the frame the game is set up: the gloves have their control by then
 local FIRST_BUILD = 400   -- the build time before wave 1, in frames
-local BROKE_BUILD = 100   -- the build time that is left once no player can pay for a tower
+local BROKE_BUILD = 100   -- the build time that is left once no player can pay for a tower, or all stand idle
+local IDLE_TIME = 100     -- frames without a step or a button that make a player idle
+local RUSH = 2            -- a wave's creeps walk this much faster until a tower can shoot one of them
 local CHEAPEST = 40       -- the lowest price of a tower
 local OVER_TIME = 200     -- frames from the game's end to the next game
 local LEAK_TIME = 30      -- frames that a lost life shows
@@ -130,7 +132,8 @@ local WAVES = {
 local MAPS = {
   {-190, -160, 150, -160, 150, -80, -150, -80, -150, 0, 150, 0, 150, 80, -150, 80, -150, 160, 190, 160},
   {-190, -160, 190, -160, 190, 160, -190, 160, -190, -80, 110, -80, 110, 80, -110, 80, -110, 0, 30, 0},
-  {-190, -160, 190, -80, -190, 0, 190, 80, -190, 160},
+  {-190, -160, -70, -160, -70, -80, 70, -80, 70, -160, 190, -160, 190, 0, -190, 0, -190, 160, -70, 160, -70, 80, 70, 80,
+   70, 160, 190, 160},
 }
 local BOUNDS_X, BOUNDS_Z = 230, 210
 local HOME_X, HOME_Z = 0, 40 -- where the gloves start
@@ -142,8 +145,10 @@ local SCALE = 0.42
 local MIDDLE_X, MIDDLE_Y = 110, 142
 local CAMERA_X, CAMERA_Z = (160 - MIDDLE_X) / SCALE, (120 - MIDDLE_Y) / SCALE
 local CAMERA_Y = 12 + 289.7 / SCALE
+local FAR_UP, FAR_BACK = 340, 260 -- the view FAR: the camera's place over the glove and behind it
+local PANEL_FOOT = 68      -- the foot of the tower's panel in the picture
 local LANE = 24            -- the drawn path's width
-local MARK_GAP = 65        -- the distance between marks on a path that isn't drawn
+local MARK_GAP = 95        -- the distance between marks on a path that isn't drawn
 local LANE_COLOR = 0xE0C080
 local END_COLOR = 0xFF3020
 local SHOT_TIME = 4        -- frames a shot flies in the picture
@@ -152,6 +157,7 @@ local LEVELS_NEAR = 45     -- towers this near a glove show their level
 local SHOTS = 24           -- the most shots in one picture, and with the legend: a picture has room for about 180
 local SHOTS_LEGEND = 8     -- letters and boxes, and the game leaves out the texts that come after that
 local LEGEND_WAVES = 5     -- the waves that a player sees the legend: then the texts are longer and the shots more
+local SPARK_GAP = 10       -- the least frames between two flashes at a creep in the views NORMAL and FAR
 local NOISE_GAP = 6        -- the least frames between two sounds of a player's kills
 
 -- An older game has no effects and no sounds, and its screens hold 32 items in place of 96.
@@ -187,7 +193,9 @@ local G = {
   scale = 1,        -- the bounty for the number of players
   strength = 1,     -- and the creeps' health
   speed = "normal",
+  rush = false,     -- no tower has reached a creep of the wave yet
   legend = true,    -- a player sees the legend
+  buildAt = 0,      -- the frame the build time started
   interestAt = 0,
   leakAt = -1000,   -- the frame of the last lost life
   result = 0,
@@ -354,7 +362,8 @@ local function addPlayer(p)
   end
   local late = G.wave > 0 and 30 * (G.wave - 1) or 0
   players[p] = {gold = optGold() + late, part = 0, levels = {0, 0, 0, 0}, picks = picksDue(), pick = 1, choice = 1,
-                pickAt = game.frame() + PICK_WAIT, held = 0, built = 0, spare = {}, last = 0, message = "",
+                pickAt = game.frame() + PICK_WAIT, held = 0, built = 0, spare = {}, last = 0,
+                activeAt = game.frame(), message = "",
                 messageUntil = 0, flash = 0, noiseAt = 0, wave = G.wave}
   if G.phase ~= "wait" then
     players[p].placeUntil = game.frame() + 3
@@ -605,6 +614,10 @@ local function hit(c, damage, element, owner)
   c.health = c.health - damage
   c.hitAt = game.frame()
   c.hop = c.hitAt + 2
+  if not topView() and c.hitAt >= c.sparkAt then
+    c.sparkAt = c.hitAt + SPARK_GAP
+    effect("flash", c.x, c.z)
+  end
   if c.health < c.low then
     local low = math.max(c.health, 0)
     pay(owner, c.bounty * (c.low - low) / c.max)
@@ -691,6 +704,22 @@ local function shoot(t)
   end
 end
 
+-- The rush of a wave ends when a tower reaches a creep, and at the latest in the middle of the path.
+local function endRush()
+  local c = creeps[1]
+  if c and c.d * 2 > (c.flies and G.flight or G.length) then
+    G.rush = false
+    return
+  end
+  for i = 1, #towers do
+    local t = towers[i]
+    if target(t, TOWERS[t.kind][t.level].range) then
+      G.rush = false
+      return
+    end
+  end
+end
+
 -- The health of one creep of wave w, before the kind's share.
 local function waveHealth(w)
   local difficulty = ({0.7, 1, 1.35, 1.8})[optDifficulty() + 1]
@@ -710,7 +739,7 @@ local function spawnCreep()
   local c = {slot = slot, d = 0, laps = 0, health = health, max = health, low = health, element = row[2],
              speed = kind.speed, flies = kind.flies, boss = kind.boss, mends = row[3],
              armor = kind.armor and 2 + G.wave // 2 or 0, bounty = (60 + 13 * G.wave) * G.scale / kind.count,
-             slow = 0, slowUntil = 0, burn = 0, burnUntil = 0, hop = 0, hitAt = 0, x = 0, z = 0}
+             slow = 0, slowUntil = 0, burn = 0, burnUntil = 0, hop = 0, hitAt = 0, sparkAt = 0, x = 0, z = 0}
   c.x, c.z = along(0, c.flies)
   slot.creep = c
   slot.hx, slot.hz = nil, nil
@@ -729,6 +758,9 @@ local function moveCreeps()
       speed = speed * (100 - c.slow) / 100
     else
       c.slow = 0
+    end
+    if G.rush then
+      speed = speed * RUSH
     end
     if c.burnUntil > f then
       if f % 10 == 0 then
@@ -859,6 +891,7 @@ local function startWave()
   local kind = KINDS[waveRow(G.wave)[1]]
   G.toSpawn = kind.count
   G.nextSpawn = game.frame()
+  G.rush = true
   G.total = waveHealth(G.wave) * kind.health * kind.count
   sound(-1, "start")
 end
@@ -892,18 +925,21 @@ local function waveCleared()
   end
   sound(-1, "checkpoint")
   G.phase = "build"
-  G.timer = game.frame() + optBuildTime()
+  G.buildAt = game.frame()
+  G.timer = G.buildAt + optBuildTime()
   sendScouts()
 end
 
--- A build time gets short once no player has a pick left or the gold for a tower.
+-- A build time gets short once no player has a pick left and each one has no gold for a tower or is idle. Before the
+-- first wave nobody counts as idle.
 local function shortenBuildTime()
   if G.timer - game.frame() <= BROKE_BUILD then
     return
   end
   for p = 0, 15 do
     local s = players[p]
-    if s and game.has_player(p) and (s.picks > 0 or s.gold >= CHEAPEST) then
+    if s and game.has_player(p) and (s.picks > 0 or s.gold >= CHEAPEST and
+        (G.wave == 0 or game.frame() < math.max(s.activeAt, G.buildAt) + IDLE_TIME)) then
       return
     end
   end
@@ -943,6 +979,10 @@ local function buttons(p)
   local pressed = now & ~s.last
   local released = s.last & ~now
   s.last = now
+  local x, _, z = game.pos(p)
+  if now ~= 0 or not s.x or (x - s.x) ^ 2 + (z - s.z) ^ 2 > 10 * 10 then
+    s.x, s.z, s.activeAt = x, z, game.frame()
+  end
   if G.phase == "won" or G.phase == "lost" or G.phase == "wait" then
     return
   end
@@ -966,7 +1006,6 @@ local function buttons(p)
   if pressed & R ~= 0 then
     nextChoice(s)
   end
-  local x, _, z = game.pos(p)
   local t = towerAt(x, z, NEAR)
   if now & Z ~= 0 then
     if s.held >= 0 then
@@ -1074,14 +1113,16 @@ local function drawWaveBar()
   end
 end
 
--- A frame around a player's own glove. With many players or little room it has only its top and its foot.
+-- A frame around a player's own glove. With many players or little room it is one see-through square.
 local function drawFrame(p, x, z)
   local sx, sy = onScreen(x, z)
-  box(p, sx, sy - 8, 17, 1, PLAIN, 255)
-  box(p, sx, sy + 8, 17, 1, PLAIN, 255)
   if FULL and playerCount() <= 4 then
+    box(p, sx, sy - 8, 17, 1, PLAIN, 255)
+    box(p, sx, sy + 8, 17, 1, PLAIN, 255)
     box(p, sx - 8, sy, 1, 17, PLAIN, 255)
     box(p, sx + 8, sy, 1, 17, PLAIN, 255)
+  else
+    box(p, sx, sy, 17, 17, PLAIN, 120)
   end
 end
 
@@ -1123,7 +1164,8 @@ local function drawRanges()
   end
 end
 
--- The health of the wounded creeps that are farthest along.
+-- The health of the wounded creeps that are farthest along. It stands over the creep, and under it where the tower's
+-- panel would cover it.
 local function drawHealth()
   local wounded = {}
   for i, c in ipairs(creeps) do
@@ -1142,7 +1184,7 @@ local function drawHealth()
     local full = c.boss and 24 or 12
     local w = math.max(1, int(full * c.health / c.max))
     local x, y = onScreen(c.x, c.z)
-    box(-1, x, y - 7, w, 3, c.element > 0 and COLORS[c.element] or PLAIN, 255)
+    box(-1, x, y > PANEL_FOOT + 9 and y - 7 or y + 8, w, 3, c.element > 0 and COLORS[c.element] or PLAIN, 255)
   end
 end
 
@@ -1480,7 +1522,7 @@ local function botFrame(f)
         elseif d < 8 then
           b.tap = 3
           game.press(p, Z)
-        elseif d < 45 and topView() then
+        elseif d < 45 and optView() > 0 then
           -- Slower near the goal: a glove at full speed circles it.
           local k = math.max(28, d * 1.7) / d
           game.press(p, 0, int((b.goal.x - x) * k), int((z - b.goal.z) * k))
@@ -1558,6 +1600,9 @@ function on_frame()
       end
       if topView() then
         game.camera(p, CAMERA_X, CAMERA_Y, CAMERA_Z + 1, CAMERA_X, 0, CAMERA_Z)
+      elseif optView() == 1 then
+        local x, _, z = game.pos(p)
+        game.camera(p, x, FAR_UP, z + FAR_BACK, x, 0, z)
       else
         game.camera(p)
       end
@@ -1576,7 +1621,10 @@ function on_frame()
     end
   elseif G.phase == "wave" then
     if G.toSpawn > 0 and f >= G.nextSpawn and spawnCreep() then
-      G.nextSpawn = f + KINDS[waveRow(G.wave)[1]].gap
+      G.nextSpawn = f + KINDS[waveRow(G.wave)[1]].gap // (G.rush and RUSH or 1)
+    end
+    if G.rush then
+      endRush()
     end
     for _, t in ipairs(towers) do
       if f >= t.ready and #creeps > 0 then
@@ -1600,10 +1648,9 @@ function on_frame()
   end
   guard()
   -- The glove's hearts, lives and garibs count for nothing here.
-  local view = ({"no_hud", "far", "no_hud"})[optView() + 1]
-  if view ~= G.view then
-    G.view = view
-    game.view(view)
+  if not G.view then
+    G.view = true
+    game.view("no_hud")
   end
   if f % 5 == 0 then
     draw()

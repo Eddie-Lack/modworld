@@ -107,6 +107,15 @@ local function buildRules()
   other.gold, other.picks = 39, 0
   shortenBuildTime()
   check(G.timer == game.frame() + 100, "a build time gets short when nobody can buy a tower")
+  -- After the first wave, gold keeps the build time only for a player who did something in the last 100 frames.
+  other.gold, G.timer, G.wave = 200, game.frame() + 300, 1
+  s.activeAt, other.activeAt, G.buildAt = 0, game.frame(), 0
+  shortenBuildTime()
+  check(G.timer == game.frame() + 300, "a build time stays while a player with gold does something")
+  other.activeAt = game.frame() - 100
+  shortenBuildTime()
+  check(G.timer == game.frame() + 100, "a build time gets short when all stand idle")
+  G.wave = 0
   other.gold, other.picks, s.picks = gold, picks, own
   -- A press that starts before a pick is open picks nothing.
   s.pickAt = game.frame() + 1
@@ -150,6 +159,10 @@ function on_frame()
     check(c.laps > 0 or c.d < 20 or y > -10, "the creeps walk on the floor")
   end
   if run == 1 then
+    local lead = creeps[1]
+    if step == 1 and lead and lead.laps == 0 and math.abs(lead.d - G.length / 2) > 20 then
+      check(G.rush == (lead.d < G.length / 2), "without a tower the creeps rush to the middle of the path")
+    end
     if step == 0 then
       step = 1
       buildRules()
