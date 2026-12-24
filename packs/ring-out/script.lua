@@ -1160,6 +1160,50 @@ local function apply_states()
   end
 end
 
+---------------------------------------------------------------------------------------------------------------------
+-- The computer's players (the Debug menu's Bots). A bot walks to the nearest fighter and hits with B: a jab, or a
+-- smash that it charges now and then. It guards with R against a hit that is on its way, jumps now and then, and
+-- walks back to the middle from the stage's edge.
+
+local function run_bots()
+  local t = now()
+  local st = S.stage
+  for p = 0, 15 do
+    local f = S.fighters[p]
+    if f and S.here[p] and game.bot(p) and f.inMatch and not game.dying(p) then
+      local x, _, z = game.pos(p)
+      local out = sqrt((x - st.cx) ^ 2 + (z - st.cz) ^ 2)
+      local best, bx, bz, foe
+      each_fighter(function(v)
+        if v == f or not v.inMatch then return end
+        local vx, _, vz = where(v)
+        if not vx then return end
+        local d = (vx - x) ^ 2 + (vz - z) ^ 2
+        if not best or d < best then best, bx, bz, foe = d, vx, vz, v end
+      end)
+      local buttons = 0
+      local plan = (t // 60 + p) % 4
+      if best and best < 48 * 48 then
+        if foe.attack and plan == 1 then
+          buttons = R
+        elseif plan == 0 then
+          -- A charge: B held for a second, then let go.
+          buttons = (t % 60 > 4 and t % 60 < 26) and B or 0
+        else
+          buttons = (t + p) % 6 < 2 and B or 0
+        end
+      elseif (t + p * 13) % 90 == 0 then
+        buttons = 0x8000
+      end
+      if out > (st.ring or st.edge) - 60 or not best then
+        game.walk(p, st.cx, st.cz, buttons)
+      else
+        game.walk(p, bx, bz, buttons)
+      end
+    end
+  end
+end
+
 function on_frame()
   local t = now()
   if is_room() then
@@ -1186,6 +1230,7 @@ function on_frame()
     end
   elseif S.phase == "fight" then
     run_fight()
+    if S.phase == "fight" then run_bots() end
   elseif S.phase == "end" then
     if S.gone then
       -- The players move a few frames after the request. If they are still here after 3 seconds, play on here.
