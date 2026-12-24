@@ -879,6 +879,80 @@ local function arenaStart()
   nextItem = GO + 100
 end
 
+-- ---- The computer's players (the Debug menu's Bots). A bot runs from a bomb whose blast would reach it and takes
+-- an item that lies near. Else it walks to the nearest glove and lays a bomb beside it. It lifts a bomb in reach now
+-- and then, and throws the bomb in its hand. A stunned bot presses A. A bot that is out shoves the glove it watches.
+local function botFrame()
+  local f = game.frame()
+  for p, pl in pairs(P) do
+    if game.bot(p) and game.has_player(p) then
+      local x, _, z = game.pos(p)
+      local tap = (f + p) % 3 == 0
+      if not pl.alive then
+        game.press(p, (f + p * 7) % 60 == 0 and B or 0)
+      elseif phase ~= "play" then
+        game.press(p)
+      elseif pl.stun > 0 then
+        game.press(p, f % 2 == 0 and 0x8000 or 0)
+      else
+        local near, nearD = nil, nil
+        for _, b in ipairs(bombs) do
+          if b.state ~= FREE and b.state ~= HELD then
+            local r = blastRadius(b) + 25
+            local d = (b.x - x) ^ 2 + (b.z - z) ^ 2
+            if d < r * r and (nearD == nil or d < nearD) then near, nearD = b, d end
+          end
+        end
+        if near then
+          -- Away from the bomb. At the arena's edge, along the edge.
+          local dx, dz = x - near.x, z - near.z
+          local d = sqrt(dx * dx + dz * dz)
+          if d < 1 then dx, dz, d = arena.x - x + 1, arena.z - z, sqrt((arena.x - x + 1) ^ 2 + (arena.z - z) ^ 2) end
+          local tx, tz, cut = inside(x + dx / d * 120, z + dz / d * 120, 30)
+          if cut then tx, tz = inside(x - dz / d * 120, z + dx / d * 120, 30) end
+          local buttons = 0
+          if tap and pl.held then
+            buttons = B
+          elseif tap and nearD < REACH * REACH and (f + p * 11) % 9 < 3 then
+            buttons = R
+          end
+          game.walk(p, tx, tz, buttons)
+        else
+          local tx, tz, best = nil, nil, nil
+          for q, other in pairs(P) do
+            if q ~= p and other.alive and game.has_player(q) and slotOf(q) ~= slotOf(p) then
+              local qx, _, qz = game.pos(q)
+              local d = (qx - x) ^ 2 + (qz - z) ^ 2
+              if best == nil or d < best then tx, tz, best = qx, qz, d end
+            end
+          end
+          for k, c in pairs(C) do
+            local qx, _, qz = game.hunter_pos(k)
+            if c.alive and qx then
+              local d = (qx - x) ^ 2 + (qz - z) ^ 2
+              if best == nil or d < best then tx, tz, best = qx, qz, d end
+            end
+          end
+          local buttons = 0
+          if pl.held then
+            if tap and (f + p * 5) % 24 < 3 then buttons = B end
+          elseif best and best < 60 * 60 then
+            if tap and out(pl, p) < pl.cap then buttons = B end
+          else
+            for _, it in ipairs(items) do
+              local d = (it.x - x) ^ 2 + (it.z - z) ^ 2
+              if d < 140 * 140 then tx, tz = it.x, it.z end
+            end
+            if tap and (f + p * 11) % 90 < 3 then buttons = R end
+            if pl.remote and (f + p * 3) % 50 == 0 then buttons = L end
+          end
+          if tx then game.walk(p, tx, tz, buttons) else game.press(p, buttons) end
+        end
+      end
+    end
+  end
+end
+
 local function arenaFrame()
   local f = game.frame()
   sf_phase = phase
@@ -911,6 +985,7 @@ local function arenaFrame()
   for k, c in pairs(C) do
     if c.alive and phase == "play" then cpuFrame(k, c) end
   end
+  botFrame()
   for p, pl in pairs(P) do
     if game.has_player(p) then
       if not pl.alive then
