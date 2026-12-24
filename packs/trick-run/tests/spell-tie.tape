@@ -14,11 +14,11 @@ option 0 3
 option 2 0
 run 100
 num tPhase == 2
-# A round is two turns of 300 frames and the 30 frames after each.
-run 660
+# A round is two turns of 160 frames and the 30 frames after each. The next one starts 50 frames later.
+run 380
 num tLetters0 == 1
 num tLetters1 == 1
-run 1980
+run 1290
 num tPhase == 4
 num tLetters0 == 4
 num tLetters1 == 4
