@@ -475,24 +475,26 @@ static void match(Engine *e, const void *boot) {
 static void ties(Engine *e, const void *boot) {
     unsigned long romSize = 0;
     const uint8_t *rom = engine_rom(e, &romSize);
-    static const char *const what[7] = {
+    static const char *const what[8] = {
         "",
         "LAVA SKIP, no glove jumps: all are out in the same frame",
         "RING BASH, every glove leaves the ring in the same frame",
         "RING BASH, no glove moves: the time runs out",
         "LONG SHOT, players 0 and 1 press as often: both win",
         "TUG, no one pulls: the time runs out",
-        "LAVA SKIP, every glove jumps all 50 times: all win",
+        "LAVA SKIP, every glove jumps all 25 times: all win",
+        "RING BASH, player 2 leaves the ring, then players 0 and 1 in the same frame: they share the win",
     };
-    static const int want[7] = {0, 0, 0, 0, 3, 0, 7};
-    static const char *const line[7] = {"", "DRAW", "DRAW", "DRAW", "WINNER P1 P2", "DRAW", "WINNER P1 P2 P3"};
+    static const int want[8] = {0, 0, 0, 0, 3, 0, 7, 3};
+    static const char *const line[8] = {"",     "DRAW",         "DRAW",        "DRAW", "WINNER P1 P2",
+                                        "DRAW", "WINNER P1 P2 P3", "WINNER P1 P2"};
     char text[400];
     int r, p;
     if (!start(e, boot, 3, 7u, "tests/ties.lua"))
         return;
     drive = buttons;
     lastGame = lastRound = -1;
-    for (r = 1; r <= 6; r++) {
+    for (r = 1; r <= 7; r++) {
         int frames, win;
         for (p = 0; p < 3; p++) {
             skill[p] = r == 6 ? 99 : 0;
@@ -514,7 +516,7 @@ static void ties(Engine *e, const void *boot) {
     run(2);
     first();
     snprintf(text, sizeof text, "ties: two players win the match: %s, points %s", info(), points());
-    check(r >= 0 && strcmp(info(), "WINNER P1 P2") == 0 && strcmp(points(), "20,20,10,0,0,0,0,0") == 0, text);
+    check(r >= 0 && strcmp(info(), "WINNER P1 P2") == 0 && strcmp(points(), "30,30,10,0,0,0,0,0") == 0, text);
     clean("ties");
     stop(e, rom, romSize);
 }
