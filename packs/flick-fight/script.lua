@@ -49,7 +49,12 @@ local SCENARIO_NAME = { [0] = "SCRAP", "COUNTED OUT", "GARIB KEEPER", "CRYSTAL S
 local COUNT_FRAMES = 3 * 20       -- the least count before a match
 local COUNT_MOST = 15 * 20        -- the most
 local END_FRAMES = 8 * 20         -- the results before the next match
-local RESPAWN_FRAMES = 30         -- the least time a knocked out glove stays away
+local RESPAWN_FRAMES = 30         -- the least time a glove stays away after the game's own death
+local OUT_FRAMES = 40             -- a glove without lives watches the others this long after its last knockout
+local DOWN_FRAMES = 16            -- a knocked out glove stays down this long, then the script flies it to its spawn
+local FLY_STEP = 50               -- how far it flies in a frame
+local FLY_HIGH = 220              -- how high above the higher of the two places
+local FLY_MOST = 60               -- a flight that takes longer has met a wall
 local OPENING_FRAMES = 60         -- the level's opening holds a new glove at the start for about this long
 local SAFE_FRAMES = 50            -- a glove that came back can't be hit for this long, or until it attacks
 local CREDIT_FRAMES = 100         -- a fall after a hit is the hitter's KO for this long
@@ -70,24 +75,27 @@ local MINE_BLAST = 150
 local MINE_HURT = 130
 local MINES_EACH = 4              -- a glove's mines in the arena at once
 local SPARE_SPAWNS = 6            -- pick-up objects kept back for the garib and the crystal
+local HURT_FRAMES = 20            -- the screen's edge shows where a hit came from for this long
+local SHOT_FRAMES = 3             -- a shot shows on the shooter's screen for this long
 
 -- The flicks. hurt: points a hit takes. reach: how far it carries. wait: frames between two shots.
 -- hold: Z held keeps shooting. clip: shots before a reload (0: no ammo). load: frames of a reload.
 -- pad: shots a pad gives. most: shots a glove can carry. sure: the chance of a hit at no distance, dead ahead.
+-- mark: the flick's letter on the screen of a glove that carries more than one.
 local PEA, RAPID, THUNDER, BEAM, MINE, SHARD = 1, 2, 3, 4, 5, 6
 local FLICK = {
-  { name = "PEA", hurt = 25, reach = 900, wait = 6, hold = false, clip = 7, load = 30, pad = 21, most = 70,
-    sure = 0.95, color = 0xFFE060 },
-  { name = "RAPID", hurt = 11, reach = 700, wait = 2, hold = true, clip = 30, load = 36, pad = 60, most = 180,
-    sure = 0.80, color = 0xFF9040 },
-  { name = "THUNDER", hurt = 70, reach = 450, wait = 20, hold = false, clip = 5, load = 44, pad = 10, most = 30,
-    sure = 0.98, color = 0xC0C0FF, near = 120, far_hurt = 18 },
-  { name = "BEAM", hurt = 16, reach = 1200, wait = 5, hold = true, clip = 0, load = 0, pad = 0, most = 0,
-    sure = 0.90, color = 0xFF4040 },
-  { name = "MINE", hurt = 0, reach = 0, wait = 15, hold = false, clip = 0, load = 0, pad = 3, most = 6,
-    sure = 0, color = 0xFFFFFF },
-  { name = "CRYSTAL", hurt = 1000, reach = 1000, wait = 24, hold = false, clip = 1, load = 30, pad = 3, most = 9,
-    sure = 0.97, color = 0x80FFFF },
+  { name = "PEA", mark = "P", hurt = 25, reach = 900, wait = 6, hold = false, clip = 7, load = 30, pad = 21,
+    most = 70, sure = 0.95, color = 0xFFE060 },
+  { name = "RAPID", mark = "R", hurt = 11, reach = 700, wait = 2, hold = true, clip = 30, load = 36, pad = 60,
+    most = 180, sure = 0.80, color = 0xFF9040 },
+  { name = "THUNDER", mark = "T", hurt = 70, reach = 450, wait = 20, hold = false, clip = 5, load = 44, pad = 10,
+    most = 30, sure = 0.98, color = 0xC0C0FF, near = 120, far_hurt = 18 },
+  { name = "BEAM", mark = "B", hurt = 16, reach = 1200, wait = 5, hold = true, clip = 0, load = 0, pad = 0,
+    most = 0, sure = 0.90, color = 0xFF4040 },
+  { name = "MINE", mark = "M", hurt = 0, reach = 0, wait = 15, hold = false, clip = 0, load = 0, pad = 3,
+    most = 6, sure = 0, color = 0xFFFFFF },
+  { name = "CRYSTAL", mark = "C", hurt = 1000, reach = 1000, wait = 24, hold = false, clip = 1, load = 30, pad = 3,
+    most = 9, sure = 0.97, color = 0x80FFFF },
 }
 local FLICK_LABEL = { "PEA FLICK", "RAPID FLICK", "THUNDER FLICK", "BEAM FLICK", "MINES", "CRYSTAL FLICK" }
 
@@ -102,9 +110,13 @@ local PAD_SETS = {
 local PAD_WAIT = { flick = 10 * 20, ammo = 15 * 20, armor = 30 * 20 }
 
 -- The pick-up objects a level may have, in the order tried, for each thing the mode shows. A level's banks hold
--- only some of them.
+-- only some of them. Each flick has its own look.
 local LOOKS = {
-  flick = { 13, 5, 6, 0, 3, 2, 14, 4, 1 },
+  [PEA] = { 13, 6, 3, 0, 1, 14, 5, 2, 4 },
+  [RAPID] = { 6, 13, 3, 0, 1, 14, 5, 2, 4 },
+  [THUNDER] = { 3, 13, 6, 0, 1, 14, 5, 2, 4 },
+  [BEAM] = { 0, 13, 6, 3, 1, 14, 5, 2, 4 },
+  [MINE] = { 1, 13, 6, 3, 0, 14, 5, 2, 4 },
   ammo = { 5, 6, 0, 13, 3, 2, 14, 4, 1 },
   armor = { 4, 14, 3, 0, 6, 5, 13, 2, 1 },
   garib = { 2, 3, 0, 6, 5, 13, 14, 4, 1 },
@@ -137,6 +149,7 @@ local phaseFrom = 0
 local rules = nil                 -- the options as the match took them
 local lastJoin = 0                 -- the frame the newest player came in
 local winners = {}                -- by player, after a match
+local endLeft = 0                 -- the time that was left when the match ended
 local feed, feedUntil = "", 0
 local boardShown = {}
 local legendOn = {}
@@ -148,7 +161,7 @@ local ground = {}                 -- heights by cell
 local joined = {}                 -- cells a glove can walk to from the middle
 local originX, originY, originZ
 local spawns = {}                 -- { x, y, z }
-local pads = {}                   -- { x, y, z, kind = "flick"|"ammo"|"armor", flick, readyAt, k }
+local pads = {}                   -- { x, y, z, kind = "flick"|"ammo"|"armor", flick, look, readyAt, k }
 local home = nil                  -- where the garib or the crystal starts
 local padsMade = false
 local madeFor = -1                -- the option FLICKS the pads were set for
@@ -188,7 +201,8 @@ local function new_state()
   return { state = "alive", hp = 100, ar = 0, flick = 0, has = {}, clip = {}, spare = {}, nextShot = 0,
            loadUntil = 0, safeUntil = 0, score = 0, kos = 0, lives = 0, held = 0, hx = 0, hz = 1, still = 1000,
            lx = nil, ly = nil, lz = nil, bx = nil, by = nil, bz = nil, hitBy = nil, hitAt = -1000,
-           flashUntil = 0, deadAt = 0, pending = false, prev = 0, outAt = 0, ballHit = {} }
+           flashUntil = 0, hurtUntil = 0, shotUntil = 0, markUntil = 0, deadAt = 0, pending = false, flying = false,
+           prev = 0, outAt = 0, ballHit = {} }
 end
 
 local function max_hp()
@@ -376,16 +390,18 @@ local function pick_points()
   return false
 end
 
--- What each pad holds. The second pad has armor, the fourth and the sixth ammo, the others flicks in turn.
+-- What each pad holds. The second pad has armor, the fourth and the sixth ammo, the others flicks in turn. The sixth
+-- has a flick when the other pads are too few for every flick of the set.
 local function set_pads(flicks)
   local set = PAD_SETS[flicks]
   local turn = 0
+  local few = #pads - 3 < #set
   for n = 1, #pads do
     local pad = pads[n]
     local kind = "flick"
     if n == 2 then
       kind = "armor"
-    elseif (n == 4 or n == 6) and #set > 0 then
+    elseif (n == 4 or (n == 6 and not few)) and #set > 0 then
       kind = "ammo"
     elseif #set == 0 then
       kind = "armor"
@@ -396,15 +412,34 @@ local function set_pads(flicks)
     else
       pad.flick = nil
     end
-    if pad.kind ~= kind then
+    local look = pad.flick or kind
+    if pad.look ~= look then
       take_away(pad.k)
-      pad.k = put(kind, pad.x, pad.y, pad.z, true)
+      pad.k = nil
     end
-    pad.kind = kind
+    pad.kind, pad.look = kind, look
     pad.readyAt = 0
   end
   padsMade = true
   madeFor = flicks
+end
+
+-- An empty pad shows nothing. Each time an item comes back costs one of the level's pick-up objects. With few left, the
+-- objects stay on their pads.
+local function empty_pad(pad)
+  pad.readyAt = game.frame() + PAD_WAIT[pad.kind]
+  if 128 - game.pickup_count() > #pads + SPARE_SPAWNS * (token and 4 or 2) then
+    take_away(pad.k)
+    pad.k = nil
+  end
+end
+
+local function fill_pads()
+  local f = game.frame()
+  for n = 1, #pads do
+    local pad = pads[n]
+    if not pad.k and f >= pad.readyAt then pad.k = put(pad.look, pad.x, pad.y, pad.z, true) end
+  end
 end
 
 -- ---- Aiming ----
@@ -492,6 +527,15 @@ local function drop_token(p, natural)
   end
 end
 
+-- The game's own hit, for its look: the glove reels and lets go of its ball. game.place can't move a glove that holds
+-- its ball away from it.
+local function reel(p)
+  game.set_health(p, 3)
+  game.no_hurt(false)
+  game.hurt(p)
+  game.no_hurt(true)
+end
+
 local function knocked_out(q, by, natural)
   local s = S[q]
   if s.state ~= "alive" then return end
@@ -499,7 +543,16 @@ local function knocked_out(q, by, natural)
   drop_token(q, natural)
   s.state = "dead"
   s.deadAt = f
-  s.pending = not natural
+  if not natural then
+    if rules.scenario == COUNTED and s.lives <= 1 then
+      s.pending = true
+    else
+      s.flying = true
+      game.freeze(q, true)
+      reel(q)
+      game.push(q, 0, 14, 0)
+    end
+  end
   if by and here[by] and foes(by, q) then
     S[by].score = S[by].score + 1
     S[by].kos = S[by].kos + 1
@@ -525,6 +578,7 @@ local function hurt(q, points, by)
   if rules.scenario == GLASS then points = 1000 end
   if by ~= q then
     s.hitBy, s.hitAt = by, f
+    s.hurtUntil = f + HURT_FRAMES
   end
   s.flashUntil = f + 4
   if s.ar > 0 and points < 1000 then
@@ -551,6 +605,7 @@ local function shoot(p, n)
   local f = game.frame()
   s.nextShot = f + w.wait
   s.safeUntil = 0
+  s.shotUntil = f + SHOT_FRAMES
   if w.clip > 0 then
     s.clip[n] = s.clip[n] - 1
   end
@@ -568,6 +623,7 @@ local function shoot(p, n)
     points = w.hurt - (w.hurt - w.far_hurt) * (d - w.near) / (w.reach - w.near)
   end
   tracer(p, q, w.color)
+  s.markUntil = f + SHOT_FRAMES + 2
   hurt(q, points, p)
 end
 
@@ -672,7 +728,8 @@ end
 
 -- ---- Coming back ----
 
--- The spawn point farthest from player p's foes. used marks the points taken in this frame.
+-- The spawn point farthest from the other gloves, and from the points where others come back now. used marks the
+-- points taken in this frame.
 local function spawn_for(p, used)
   local best, bestFar = 1, -1
   -- A point where a glove died as it came back is bad. It is used only when no other is left.
@@ -684,8 +741,10 @@ local function spawn_for(p, used)
     if not (used and used[n]) and (good < 2 or not spawns[n].bad) then
       local far = 1e12
       for q = 0, 15 do
-        if here[q] and q ~= p and S[q] and S[q].state == "alive" then
-          local x, y, z = game.pos(q)
+        if here[q] and q ~= p and S[q] and (S[q].state == "alive" or S[q].goal) then
+          local x, _, z = game.pos(q)
+          local goal = S[q].goal
+          if goal then x, z = goal[1], goal[3] end
           local dx, dz = x - spawns[n][1], z - spawns[n][3]
           local d = dx * dx + dz * dz
           if d < far then far = d end
@@ -698,17 +757,61 @@ local function spawn_for(p, used)
   return spawns[best]
 end
 
--- game.place moves a glove in a straight line, and a wall on the way stops it (docs/gaps.md). The game's own death
--- has no such limit. So a glove changes its place only while it is dying: the script holds it at its new spawn
+-- game.place moves a glove in a straight line, and a wall on the way stops it (docs/gaps.md). So the script flies a
+-- glove to its new spawn point: up, over the arena and down. The game's own death has no such limit, but it takes 7
+-- seconds. It is for a fall, and for a flight that a wall stops: the script then holds the glove at its new spawn
 -- point from MOVE_AFTER frames into the death until the game gives it back.
 local MOVE_AFTER = 20
 
--- Player p is knocked out by the script, for a new place: at a match's start, or after a late join.
+-- One frame of player p's flight. Gives true at its end, and false when walls are in the way. Its legs: 1 up, 2 over
+-- the arena, 3 down.
+local function fly(p)
+  local s = S[p]
+  local goal = s.goal
+  local x, y, z = game.pos(p)
+  if not s.leg then
+    s.leg, s.flown, s.stuck = 1, 0, 0
+    s.top = (y > goal[2] and y or goal[2]) + FLY_HIGH
+    s.nx = nil
+  end
+  -- The glove is not where the last step put it: something stopped it.
+  local stopped = s.nx and (x - s.nx) ^ 2 + (y - s.ny) ^ 2 + (z - s.nz) ^ 2 > 25 * 25
+  -- A glove in the air falls up to 15 between two steps.
+  if s.leg == 1 and (y >= s.top - 25 or stopped) then
+    s.leg, s.top, stopped = 2, y, false
+  end
+  local far = (goal[1] - x) ^ 2 + (goal[3] - z) ^ 2
+  if s.leg == 2 and far < (stopped and 60 * 60 or 15 * 15) then s.leg, stopped = 3, false end
+  if stopped then s.stuck = s.stuck + 1 end
+  if s.leg == 3 and y < goal[2] + 30 and far < 60 * 60 then return true end
+  s.flown = s.flown + 1
+  if s.stuck > 3 or s.flown > FLY_MOST then return false end
+  if game.has_ball(p) then
+    reel(p)
+    return nil
+  end
+  local tx, ty, tz = x, s.top, z
+  if s.leg == 2 then
+    tx, tz = goal[1], goal[3]
+  elseif s.leg == 3 then
+    tx, ty, tz = goal[1], goal[2] + 12, goal[3]
+  end
+  local dx, dy, dz = tx - x, ty - y, tz - z
+  local d = sqrt(dx * dx + dy * dy + dz * dz)
+  if d > FLY_STEP then dx, dy, dz = dx * FLY_STEP / d, dy * FLY_STEP / d, dz * FLY_STEP / d end
+  s.nx, s.ny, s.nz = x + dx, y + dy, z + dz
+  game.place(p, s.nx, s.ny, s.nz)
+  return nil
+end
+
+-- Player p goes to a new place: at a match's start, or after a late join.
 local function send_away(p, used)
   local s = S[p]
   s.state = "dead"
-  s.pending = true
-  s.deadAt = game.frame()
+  s.pending = false
+  s.flying = true
+  s.leg = nil
+  s.deadAt = game.frame() - DOWN_FRAMES
   s.goal = spawn_for(p, used)
   s.hp = 0
 end
@@ -716,7 +819,8 @@ end
 local function bring_back(p)
   local s = S[p]
   s.state = "alive"
-  s.pending = false
+  s.pending, s.flying, s.leg = false, false, nil
+  if phase == "play" then game.freeze(p, false) end
   s.cameFrom, s.cameAt = s.goal, game.frame()
   s.goal = nil
   s.hp = max_hp()
@@ -728,7 +832,10 @@ end
 
 local function set_out(p, on)
   game.set_out(p, on)
-  if not on then game.watch(p) end
+  if not on then
+    game.watch(p)
+    S[p].eye = nil
+  end
 end
 
 -- ---- A match ----
@@ -760,6 +867,7 @@ local function start_count()
   clear_token()
   if not padsMade or madeFor ~= rules.flicks then set_pads(rules.flicks) end
   for n = 1, #pads do pads[n].readyAt = 0 end
+  fill_pads()
   local used = {}
   for p = 0, 15 do
     if here[p] then
@@ -830,6 +938,7 @@ local function sides_in_play()
 end
 
 local function end_match(winSide)
+  endLeft = rules.time and rules.time - (game.frame() - phaseFrom) or 0
   phase = "end"
   phaseFrom = game.frame()
   if not winSide then
@@ -887,6 +996,14 @@ end
 
 -- ---- Pads, the garib and the crystal ----
 
+-- True when the flick in hand has no shot left.
+local function is_dry(s)
+  local n = s.flick
+  if n == 0 then return true end
+  if n == MINE then return s.spare[n] == 0 end
+  return FLICK[n].clip > 0 and s.clip[n] + s.spare[n] == 0
+end
+
 local function give_flick(s, n)
   local w = FLICK[n]
   if not s.has[n] then
@@ -894,7 +1011,10 @@ local function give_flick(s, n)
     s.clip[n] = w.clip
     s.spare[n] = n == MINE and w.pad or w.pad - w.clip
     if s.spare[n] < 0 then s.spare[n] = 0 end
-    if s.flick == 0 or n == SHARD then s.flick = n end
+    if n == SHARD or is_dry(s) then
+      s.flick = n
+      s.loadUntil = 0
+    end
   else
     s.spare[n] = s.spare[n] + w.pad
   end
@@ -906,9 +1026,12 @@ local function run_pads(p, x, y, z)
   local f = game.frame()
   for n = 1, #pads do
     local pad = pads[n]
-    if f >= pad.readyAt then
-      local dx, dy, dz = x - pad.x, y - pad.y, z - pad.z
-      if dx * dx + dz * dz < PAD_REACH * PAD_REACH and dy > -30 and dy < 50 then
+    local dx, dy, dz = x - pad.x, y - pad.y, z - pad.z
+    if dx * dx + dz * dz < PAD_REACH * PAD_REACH and dy > -30 and dy < 50 then
+      if f < pad.readyAt then
+        -- A glove on an empty pad sees the time until the item is back.
+        if f % 5 == 0 and pad.readyAt - f < PAD_WAIT[pad.kind] - 30 then say(p, clock(pad.readyAt - f + 19), 10) end
+      else
         local took = false
         if pad.kind == "flick" then
           local w = FLICK[pad.flick]
@@ -933,7 +1056,7 @@ local function run_pads(p, x, y, z)
           say(p, "ARMOR", 30)
           took = true
         end
-        if took then pad.readyAt = f + PAD_WAIT[pad.kind] end
+        if took then empty_pad(pad) end
       end
     end
   end
@@ -987,6 +1110,7 @@ local function next_flick(s)
   for step = 1, #FLICK do
     local n = (s.flick + step - 1) % #FLICK + 1
     if s.has[n] then
+      if n ~= s.flick then s.loadUntil = 0 end
       s.flick = n
       return
     end
@@ -1078,12 +1202,37 @@ local function run_player(p)
   s.bx, s.by, s.bz = bx, by, bz
 end
 
--- A knocked out player: the game's death first, then the way back at a spawn point, or out of the match.
+-- A knocked out player: the flight or the game's death, then the way back at a spawn point, or out of the match.
 local function run_dead(p)
   local s = S[p]
   local f = game.frame()
   if f < s.deadAt then return end
   local dying = game.dying(p)
+  local last = phase == "play" and rules.scenario == COUNTED and s.lives <= 0
+  if last and not s.pending and f - s.deadAt >= OUT_FRAMES then
+    s.state = "out"
+    set_out(p, true)
+    say(p, "OUT", 60)
+    return
+  end
+  if s.flying then
+    if dying then
+      -- The game's own death came first, or the level's opening still holds a new glove.
+      s.flying = false
+    else
+      if f - s.deadAt < DOWN_FRAMES then return end
+      s.goal = s.goal or spawn_for(p, nil)
+      local done = s.goal and fly(p)
+      if done then
+        bring_back(p)
+      elseif done == false then
+        s.flying, s.leg = false, nil
+        s.pending = true
+        s.deadAt = f
+      end
+      return
+    end
+  end
   if s.pending then
     if dying then
       s.pending = false
@@ -1095,28 +1244,24 @@ local function run_dead(p)
   end
   if dying then
     if f - s.deadAt >= MOVE_AFTER then
-      if phase == "play" and rules.scenario == COUNTED and s.lives <= 0 then return end
+      if last then return end
       s.goal = s.goal or spawn_for(p, nil)
       if s.goal then game.place(p, s.goal[1], s.goal[2] + 12, s.goal[3]) end
     end
     return
   end
   if f - s.deadAt < RESPAWN_FRAMES then return end
-  if phase == "play" and rules.scenario == COUNTED and s.lives <= 0 then
-    s.state = "out"
-    set_out(p, true)
-    say(p, "OUT", 60)
-    return
-  end
   bring_back(p)
 end
 
--- An out player watches the next player in play.
+-- An out player watches a player in play, and another one every 10 seconds.
 local function run_out(p)
-  if game.frame() % 100 ~= 0 then return end
-  for step = 1, 15 do
-    local q = (p + step + game.frame() // 100) % 16
-    if here[q] and S[q].state == "alive" then
+  local s = S[p]
+  if s.eye and here[s.eye] and S[s.eye].state == "alive" and game.frame() < s.eyeUntil then return end
+  for step = 1, 16 do
+    local q = ((s.eye or p) + step) % 16
+    if q ~= p and here[q] and S[q].state == "alive" then
+      s.eye, s.eyeUntil = q, game.frame() + 200
       game.watch(p, q)
       return
     end
@@ -1124,6 +1269,8 @@ local function run_out(p)
 end
 
 -- ---- The screen ----
+
+local FULL_BOARD = 4              -- a match of more players has a short board in play
 
 local function board_line(n, text)
   if boardShown[n] ~= text then
@@ -1141,7 +1288,7 @@ local function draw_board()
   end
   local head = SCENARIO_NAME[rules.scenario]
   if rules.time then
-    local left = phase == "play" and rules.time - (f - phaseFrom) or phase == "count" and rules.time or 0
+    local left = phase == "play" and rules.time - (f - phaseFrom) or phase == "count" and rules.time or endLeft
     if left < 0 then left = 0 end
     head = head .. "  " .. clock(left)
   elseif rules.kos then
@@ -1168,8 +1315,10 @@ local function draw_board()
     end
     row = 3
   end
+  -- In play a big match shows the first three. Each player's own points are above the radar then (draw_hud).
+  local most = phase == "play" and #list > FULL_BOARD and 3 or 8 - row
   for i = 1, 8 - row do
-    local p = list[i]
+    local p = i <= most and list[i]
     local text = ""
     if p then
       local s = S[p]
@@ -1188,82 +1337,168 @@ local function draw_board()
   board_line(8, f < feedUntil and feed or "")
 end
 
-local function status_of(p)
+-- A big match has a short board, and then the line starts with the player's own points.
+local function status_of(p, big)
   local s = S[p]
-  if s.state ~= "alive" then return "" end
-  local text = "HP " .. int(s.hp) .. "  AR " .. int(s.ar) .. "  "
+  local gap = big and " " or "  "
+  local text = big and "YOU " .. (rules.scenario == KEEPER and clock(s.held) or s.score) .. "  " or ""
+  if s.state ~= "alive" then return s.state == "dead" and phase == "play" and text .. "KO" or "" end
+  text = text .. "HP " .. int(s.hp) .. gap .. "AR " .. int(s.ar) .. gap
   if token and token.what == "garib" and token.holder == p then
     return text .. "LUCKY GARIB"
   end
   local n = s.flick
   if n == 0 then return text .. "SLAP" end
   local w = FLICK[n]
-  if n == MINE then return text .. "MINE " .. s.spare[n] end
-  if w.clip == 0 then return text .. w.name end
-  if s.loadUntil > 0 then return text .. w.name .. " -/" .. s.spare[n] end
-  return text .. w.name .. " " .. s.clip[n] .. "/" .. s.spare[n]
+  if n == MINE then
+    text = text .. "MINE " .. s.spare[n]
+  elseif w.clip == 0 then
+    text = text .. w.name
+  else
+    text = text .. w.name .. " " .. (s.loadUntil > 0 and "-" or s.clip[n]) .. "/" .. s.spare[n]
+  end
+  -- The letters of every flick that the glove carries.
+  local marks, many = "", 0
+  for k = 1, #FLICK do
+    if s.has[k] then marks, many = marks .. FLICK[k].mark, many + 1 end
+  end
+  return many > 1 and text .. gap .. marks or text
 end
 
+local HUD_ITEMS = 32              -- for all screens together
 local RADAR_X, RADAR_Y, RADAR_HALF, RADAR_REACH = 286, 122, 24, 800
 
-local function radar_dot(p, px, pz, x, z, color)
-  local dx, dz = (x - px) * RADAR_HALF / RADAR_REACH, (z - pz) * RADAR_HALF / RADAR_REACH
-  if dx > RADAR_HALF then dx = RADAR_HALF elseif dx < -RADAR_HALF then dx = -RADAR_HALF end
-  if dz > RADAR_HALF then dz = RADAR_HALF elseif dz < -RADAR_HALF then dz = -RADAR_HALF end
-  -- A box at a place that is not a whole number stops the game (docs/gaps.md).
-  return game.hud_box(p, RADAR_X + int(dx), RADAR_Y + int(dz), 3, 3, color, 255)
+-- The way player p looks, as x and z. Without a look it is the level's north.
+local function view_of(p)
+  local yaw = game.look and game.look(p)
+  if yaw then return sin(yaw), cos(yaw), true end
+  return 0, -1, false
 end
 
--- The HUD holds 32 items for all screens together. The most needed come first.
+-- A dot for the place dx, dz away from player p. fx, fz is the way that is up on the radar.
+local function radar_dot(p, dx, dz, fx, fz, color)
+  local right = (dz * fx - dx * fz) * RADAR_HALF / RADAR_REACH
+  local up = (dx * fx + dz * fz) * RADAR_HALF / RADAR_REACH
+  if right > RADAR_HALF then right = RADAR_HALF elseif right < -RADAR_HALF then right = -RADAR_HALF end
+  if up > RADAR_HALF then up = RADAR_HALF elseif up < -RADAR_HALF then up = -RADAR_HALF end
+  -- A box at a place that is not a whole number stops the game (docs/gaps.md).
+  game.hud_box(p, RADAR_X + int(right), RADAR_Y - int(up), 3, 3, color, 255)
+end
+
+-- Player p's radar: the garib or the crystal, or the glove that has it, then the nearest gloves, most dots in all. The
+-- foe that hit p last is white for a moment. Gives the number of dots.
+local function draw_radar(p, most)
+  local f = game.frame()
+  local px, _, pz = game.pos(p)
+  local fx, fz = view_of(p)
+  local list, drawn = {}, 0
+  if token and not token.holder then
+    radar_dot(p, token.x - px, token.z - pz, fx, fz, 0xFFE000)
+    most, drawn = most - 1, 1
+  end
+  for q = 0, 15 do
+    if q ~= p and here[q] and S[q].state == "alive" then
+      local x, _, z = game.pos(q)
+      local dx, dz = x - px, z - pz
+      local d = token and token.holder == q and -1 or dx * dx + dz * dz
+      local at = #list + 1
+      while at > 1 and list[at - 1][1] > d do at = at - 1 end
+      if at <= most then table.insert(list, at, { d, q, dx, dz }) end
+    end
+  end
+  for i = 1, #list < most and #list or most do
+    local d, q, dx, dz = list[i][1], list[i][2], list[i][3], list[i][4]
+    local color = d < 0 and 0xFFE000 or foes(p, q) and 0xFF3030 or 0x40FF40
+    if f < S[p].hurtUntil and S[p].hitBy == q then color = 0xFFFFFF end
+    radar_dot(p, dx, dz, fx, fz, color)
+    drawn = drawn + 1
+  end
+  return drawn
+end
+
+-- The red bar on the side of player p's screen that faces the foe q.
+local function draw_hurt(p, q)
+  local fx, fz, looks = view_of(p)
+  if not looks then return 0 end
+  local px, _, pz = game.pos(p)
+  local x, _, z = game.pos(q)
+  local dx, dz = x - px, z - pz
+  local right, up = dz * fx - dx * fz, dx * fx + dz * fz
+  local side, ahead = right < 0 and -right or right, up < 0 and -up or up
+  if side > ahead then
+    game.hud_box(p, right > 0 and 315 or 5, 120, 10, 240, 0xFF0000, 190)
+  else
+    game.hud_box(p, 160, up > 0 and 5 or 235, 320, 10, 0xFF0000, 190)
+  end
+  return 1
+end
+
+-- What a hit or a shot shows on player p's screen for a moment. Gives the items it used, 4 at most.
+local function draw_moment(p)
+  local s = S[p]
+  local f = game.frame()
+  local n = 0
+  if s.state ~= "alive" then return n end
+  if f < s.flashUntil then
+    game.hud_box(p, 160, 120, 320, 240, 0xFF0000, 70)
+    n = 1
+  elseif f < s.safeUntil then
+    game.hud_box(p, 160, 120, 320, 240, 0xFFFFFF, 40)
+    n = 1
+  end
+  if f < s.hurtUntil and s.hitBy and here[s.hitBy] then n = n + draw_hurt(p, s.hitBy) end
+  if f < s.shotUntil and s.flick > 0 and opt_view() == 0 then
+    game.hud_box(p, 160, 171, 4, 86, FLICK[s.flick].color, 230)
+    n = n + 1
+  end
+  if f < s.markUntil then
+    game.hud_text(p, 160, 120, "+", 0xFF2020, 2)
+    n = n + 1
+  end
+  return n
+end
+
+-- The most needed items come first.
 local function draw_hud()
   local f = game.frame()
   local n = count_here()
   game.hud_clear()
-  local left = 32
+  local left = HUD_ITEMS
+  local big = phase == "play" and n > FULL_BOARD
+  local living = {}
   for p = 0, 15 do
     if here[p] and S[p].state ~= "out" then
-      game.hud_text(p, 160, 224, status_of(p), 0xFFFFFF, 1)
+      game.hud_text(p, 144, 231, status_of(p, big), 0xFFFFFF, 1)
       left = left - 1
-    end
-  end
-  if phase == "play" then
-    game.hud_text(-1, 160, 120, "+", 0xFFFFFF, 1)
-    left = left - 1
-  end
-  for p = 0, 15 do
-    if here[p] and left > 0 then
-      local s = S[p]
-      if f < s.flashUntil then
-        game.hud_box(p, 160, 120, 320, 240, 0xFF0000, 70)
-        left = left - 1
-      elseif phase == "play" and s.state == "alive" and f < s.safeUntil then
-        game.hud_box(p, 160, 120, 320, 240, 0xFFFFFF, 40)
+      if S[p].state == "alive" then
+        living[#living + 1] = p
+      elseif phase == "play" and left > 0 then
+        game.hud_box(p, 160, 120, 320, 240, 0x200000, 120)
         left = left - 1
       end
     end
   end
-  if phase ~= "play" then return end
-  -- The radar: north is up. It shows the garib or the crystal first, then the foes and the friends.
-  local showToken = token and not token.holder
-  local need = 1 + n * (n - 1) + (showToken and n or 0)
-  local radar = rules.radar and need <= left
-  if not radar and not (showToken and not token.k and n + 1 <= left) then return end
-  game.hud_box(-1, RADAR_X, RADAR_Y, RADAR_HALF * 2 + 4, RADAR_HALF * 2 + 4, 0x000000, 110)
-  for p = 0, 15 do
-    if here[p] and S[p].state == "alive" then
-      local px, py, pz = game.pos(p)
-      if showToken then radar_dot(p, px, pz, token.x, token.z, 0xFFE000) end
-      if radar then
-        for q = 0, 15 do
-          if q ~= p and here[q] and S[q].state == "alive" then
-            local qx, qy, qz = game.pos(q)
-            local color = foes(p, q) and 0xFF3030 or 0x40FF40
-            if token and token.holder == q then color = 0xFFE000 end
-            radar_dot(p, px, pz, qx, qz, color)
-          end
-        end
-      end
+  if phase ~= "play" or #living == 0 then return end
+  -- What every glove in play has on its screen is one item for all, unless a knocked out glove must not see it.
+  local each = n <= FULL_BOARD and #living < n and living or { -1 }
+  for i = 1, #each do game.hud_text(each[i], 160, 120, "+", 0xFFFFFF, 1) end
+  left = left - #each
+  -- The radar: up is the way the player looks. Each player has the same number of dots, and some items stay free for
+  -- the moments.
+  local dots = (left - 2 * #each - 4) // #living
+  if dots > n then dots = n end
+  if dots >= 1 and (rules.radar or token and not token.holder) then
+    for i = 1, #each do
+      game.hud_box(each[i], RADAR_X, RADAR_Y, RADAR_HALF * 2 + 4, RADAR_HALF * 2 + 4, 0x000000, 110)
+      game.hud_box(each[i], RADAR_X, RADAR_Y, 2, 2, 0xFFFFFF, 255)
     end
+    left = left - 2 * #each
+    for i = 1, #living do left = left - draw_radar(living[i], rules.radar and dots or 1) end
+  end
+  -- The first player to draw for changes with each frame: with few items left, everyone misses the same.
+  for i = 0, 15 do
+    local p = (i + f) % 16
+    if here[p] and left >= 4 then left = left - draw_moment(p) end
   end
 end
 
@@ -1276,10 +1511,18 @@ end
 -- The game's own hearts follow the script's points: three hearts are full health.
 local function set_hearts(p)
   local s = S[p]
-  if s.state ~= "alive" or s.pending or game.dying(p) then return end
-  local hearts = floor(s.hp * 3 / max_hp() + 0.999)
+  if s.state == "out" or s.pending or game.dying(p) then return end
+  local hearts = s.state == "alive" and floor(s.hp * 3 / max_hp() + 0.999) or phase == "play" and 1 or 3
   if hearts < 1 then hearts = 1 elseif hearts > 3 then hearts = 3 end
   if game.health(p) ~= hearts then game.set_health(p, hearts) end
+end
+
+-- The game's own counter of lives follows the script's in COUNTED OUT. Otherwise it is as it was when the player came.
+local function set_lives(p)
+  local want = rules and rules.scenario == COUNTED and phase ~= "wait" and S[p].lives or S[p].ownLives
+  local have = game.lives(p)
+  if not have or not want then return end
+  if have > want then game.take_life(p) elseif have < want then game.add_life(p) end
 end
 
 -- ---- The game's calls ----
@@ -1293,8 +1536,9 @@ game.legend(2, "[B] SLAP")
 game.legend(3, "[R] NEXT FLICK")
 game.legend(4, "[A] JUMP")
 
--- ---- The computer's players (the Debug menu's Bots). A bot looks at the nearest foe. Without a flick it walks to
--- a pad that holds one. With a flick it walks up to the foe, shoots with Z and slaps with B from near.
+-- ---- The computer's players (the Debug menu's Bots). A bot looks at the nearest foe, or at the one with the garib or
+-- the crystal. It walks to a loose garib or crystal first. Without a shot left it walks to a pad. With one it walks up
+-- to the foe, shoots with Z and slaps with B from near. With the garib it runs to the place farthest from its foes.
 
 -- The yaw toward a way, to about a quarter of a degree. The script's Lua has no arctangent.
 local function yaw_of(dx, dz)
@@ -1309,6 +1553,33 @@ local function yaw_of(dx, dz)
   return a
 end
 
+local BOT_STUCK = 10              -- a bot that stood this long though it walks has met something
+local BOT_ROUND = 14              -- it then jumps and goes to a side for this long
+
+-- Where bot p walks: x and z, or nothing. q is the foe it looks at, at qx, qz.
+local function bot_goal(p, x, z, armed, q, qx, qz)
+  local s = S[p]
+  local f = game.frame()
+  if token and token.what == "garib" and token.holder == p then
+    if not s.run or (f + p) % 40 == 0 then s.run = spawn_for(p, nil) end
+    return s.run[1], s.run[3]
+  end
+  if token and not token.holder then return token.x, token.z end
+  if not armed or not q then
+    local best, tx, tz
+    for i = 1, #pads do
+      local pad = pads[i]
+      if f >= pad.readyAt and (pad.kind == "flick" or pad.kind == "ammo" and s.flick > 0 or
+                               pad.kind == "armor" and s.ar < ARMOR_MAX) then
+        local d = (pad.x - x) ^ 2 + (pad.z - z) ^ 2
+        if not best or d < best then tx, tz, best = pad.x, pad.z, d end
+      end
+    end
+    if tx then return tx, tz end
+  end
+  return qx, qz
+end
+
 local function bot_frame()
   local f = game.frame()
   if phase ~= "play" then return end
@@ -1321,37 +1592,47 @@ local function bot_frame()
         if here[o] and foes(p, o) and can_be_hit(o) then
           local ox, _, oz = game.pos(o)
           local d = sqrt((ox - x) ^ 2 + (oz - z) ^ 2)
-          if not qd or d < qd then q, qd, qx, qz = o, d, ox, oz end
+          if not qd or d < qd or token and token.holder == o then q, qd, qx, qz = o, d, ox, oz end
+          if token and token.holder == o then break end
         end
       end
-      if q then game.aim(p, yaw_of(qx - x, qz - z), 0) end
       local n = s.flick
-      local armed = n > 0 and n ~= MINE and (FLICK[n].clip == 0 or s.clip[n] + s.spare[n] > 0)
-      local tx, tz
-      if not armed or not q then
-        local best
-        for i = 1, #pads do
-          local pad = pads[i]
-          if f >= pad.readyAt and (pad.kind ~= "armor" or s.ar < ARMOR_MAX) then
-            local d = (pad.x - x) ^ 2 + (pad.z - z) ^ 2
-            if not best or d < best then tx, tz, best = pad.x, pad.z, d end
-          end
-        end
-      end
-      if not tx and q then tx, tz = qx, qz end
+      local armed = n > 0 and n ~= MINE and not is_dry(s)
+      local keeper = token and token.what == "garib" and token.holder == p
+      local tx, tz = bot_goal(p, x, z, armed, q, qx, qz)
       local buttons = 0
       local tap = (f + p) % 4 < 2
-      if q and qd < SLAP_REACH - 12 and tap then
+      if keeper then
+        buttons = 0
+      elseif q and qd < SLAP_REACH - 12 and tap then
         buttons = 0x4000
       elseif q and armed and qd < FLICK[n].reach * 0.6 and (FLICK[n].hold or tap) then
         buttons = 0x2000
-      elseif n > 0 and not armed and (f + p) % 40 == 0 then
+      elseif q and n == MINE and s.spare[n] > 0 and qd < 250 and (f + p) % 50 < 2 then
+        buttons = 0x2000
+      elseif n > 0 and not armed and (f + p) % 20 == 0 then
         buttons = 0x0010
       end
+      if q and not keeper then
+        game.aim(p, yaw_of(qx - x, qz - z), 0)
+      elseif tx then
+        game.aim(p, yaw_of(tx - x, tz - z), 0)
+      end
       if tx then
-        if armed and q and qd < 150 and qd >= SLAP_REACH - 12 then
+        if tx == qx and tz == qz and armed and qd < 150 and qd >= SLAP_REACH - 12 then
           -- Near the foe the bot walks around it.
           tx, tz = x - (qz - z), z + (qx - x)
+        end
+        if s.still > BOT_STUCK and s.still < 1000 and f >= (s.roundUntil or 0) and
+           (tx - x) ^ 2 + (tz - z) ^ 2 > 30 * 30 then
+          s.roundUntil = f + BOT_ROUND
+          s.roundSide = game.random(2) * 2 - 3
+        end
+        if f < (s.roundUntil or 0) then
+          local dx, dz = (tx - x) * 0.3, (tz - z) * 0.3
+          local side = s.roundSide
+          tx, tz = x + dx - dz * 3 * side, z + dz + dx * 3 * side
+          if s.roundUntil - f > BOT_ROUND - 3 then buttons = buttons | 0x8000 end
         end
         game.walk(p, tx, tz, buttons)
       elseif buttons ~= 0 then
@@ -1366,6 +1647,7 @@ function on_join(p)
   S[p] = new_state()
   lastJoin = game.frame()
   local s = S[p]
+  s.ownLives = game.lives(p)
   if phase == "play" or phase == "count" or phase == "end" then
     strip(s)
     if rules.scenario == COUNTED then
@@ -1467,6 +1749,7 @@ function on_frame()
       if here[p] then
         set_out(p, false)
         if S[p].state ~= "alive" then bring_back(p) end
+        game.freeze(p, false)
       end
     end
   end
@@ -1475,7 +1758,7 @@ function on_frame()
       local s = S[p]
       if s.state == "alive" then
         run_player(p)
-      elseif s.state == "dead" and (phase == "play" or phase == "count") then
+      elseif s.state == "dead" and (phase == "play" or phase == "count" or phase == "end" and s.flying) then
         run_dead(p)
       elseif s.state == "out" and phase == "play" then
         run_out(p)
@@ -1489,12 +1772,16 @@ function on_frame()
     end
   end
   if phase == "play" then
+    fill_pads()
     run_mines()
     run_token()
     check_end()
   end
   for p = 0, 15 do
-    if here[p] then set_hearts(p) end
+    if here[p] then
+      set_hearts(p)
+      set_lives(p)
+    end
   end
   draw_board()
   draw_hud()
