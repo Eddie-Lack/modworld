@@ -7,7 +7,8 @@
  *     item and course open). The script holds both cameras. Both players raise the viewfinder and take pictures.
  *     Player 0 throws bait, then a popper, and whistles, and turns its camera with the stick. The report shows,
  *     the album gets its scores, and the menu comes back. The album's page shows.
- *     A second ride shows the dark glove. Then the players choose Carnival and both arrive there with the album.
+ *     A second ride shows the dark glove. Then the players choose Carnival, both arrive there with the album, and
+ *     the ride starts.
  *   - The pack as it is, Atlantis 1, two players: a closed course moves no one, and B throws nothing.
  *   - No machine is told of a desync, and every hash check of the host matches.
  *
@@ -281,25 +282,25 @@ static int both(const char *start) {
     return ok;
 }
 
-/* A ride of 300 frames starts at the test's frame 100 and again at 720. */
+/* The first ride of 300 frames waits for the path, which the script makes in its first two seconds. */
 static const press ridePlan[] = {
     {0, 100, 103, A, 0},                          /* the menu: ATLANTIS */
-    {0, 170, 470, Z, 0},      {1, 170, 470, Z, 0}, /* the viewfinder is up */
-    {0, 200, 202, A | Z, 0},  {1, 210, 212, A | Z, 0}, {0, 230, 232, A | Z, 0}, {1, 250, 252, A | Z, 0},
-    {0, 260, 262, B | Z, 0},                      /* bait */
-    {0, 300, 302, A | Z, 0},  {1, 305, 307, A | Z, 0},
-    {0, 320, 322, R | Z, 0},  {0, 330, 332, B | Z, 0}, /* the popper */
-    {0, 350, 352, A | Z, 0},  {1, 356, 358, A | Z, 0},
-    {0, 380, 382, C_UP | Z, 0},                   /* the whistle */
-    {0, 395, 397, A | Z, 0},  {1, 400, 402, A | Z, 0}, {0, 430, 432, A | Z, 0},
-    {0, 440, 455, 0, 80},                         /* player 0 turns the camera to the right */
+    {0, 185, 485, Z, 0},      {1, 185, 485, Z, 0}, /* the viewfinder is up */
+    {0, 215, 217, A | Z, 0},  {1, 225, 227, A | Z, 0}, {0, 245, 247, A | Z, 0}, {1, 265, 267, A | Z, 0},
+    {0, 275, 277, B | Z, 0},                      /* bait */
+    {0, 315, 317, A | Z, 0},  {1, 320, 322, A | Z, 0},
+    {0, 335, 337, R | Z, 0},  {0, 345, 347, B | Z, 0}, /* the popper */
+    {0, 365, 367, A | Z, 0},  {1, 371, 373, A | Z, 0},
+    {0, 395, 397, C_UP | Z, 0},                   /* the whistle */
+    {0, 410, 412, A | Z, 0},  {1, 415, 417, A | Z, 0}, {0, 445, 447, A | Z, 0},
+    {0, 455, 470, 0, 80},                         /* player 0 turns the camera to the right */
 };
 
 static void ride(Engine *e, const void *boot, const char *script) {
     unsigned long romSize = 0;
     const uint8_t *rom = engine_rom(e, &romSize);
     char text[300];
-    double shots, none, sum, same;
+    double shots, none, sum, same, right;
     int i, p, ok;
     if (!start(e, boot, 2, script, extra))
         return;
@@ -307,7 +308,7 @@ static void ride(Engine *e, const void *boot, const char *script) {
     planCount = (int)(sizeof ridePlan / sizeof ridePlan[0]);
     run(95);
     check(both("PHOTO SAFARI"), "the menu shows in both games");
-    run(120);
+    run(160);
     in_game(1);
     check(G64LuaGlobal("testProps") == 2 && G64LuaGlobal("testCams") > 0,
           "the ride starts: both players are props, and the script holds their cameras");
@@ -317,6 +318,9 @@ static void ride(Engine *e, const void *boot, const char *script) {
     snprintf(text, sizeof text,
              "player 0's stick turns its camera: the two cameras' directions give %.2f (1 is the same)", same);
     check(same < 0.9, text);
+    /* With x to the right and z toward the viewer, the right of a direction (x, z) is (-z, x). */
+    right = G64LuaGlobal("testD0z") * G64LuaGlobal("testD1x") - G64LuaGlobal("testD0x") * G64LuaGlobal("testD1z");
+    check(right > 0, "the stick to the right turns the camera to the right");
     shots = G64LuaGlobal("testShots");
     none = G64LuaGlobal("testNone");
     snprintf(text, sizeof text, "pictures: %.0f with a subject, %.0f without", shots, none);
@@ -400,14 +404,11 @@ static void ride(Engine *e, const void *boot, const char *script) {
         run(200);
         ok = 1;
         for (p = 0; p < 2; p++)
-            ok &= in_game(p) && G64LuaActive() && G64Level() == CARNIVAL1 && G64LuaGlobal("testSum") >= sum &&
-                  board_is("PHOTO SAFARI");
-        check(ok, "CARNIVAL: both players arrive there, with the album and the menu");
-        /* A ride there. */
-        go[0].p = 0, go[0].from = now + 5, go[0].to = now + 7, go[0].buttons = A;
-        go[1].p = 0, go[1].from = now + 90, go[1].to = now + 380, go[1].buttons = Z;
-        run(480);
-        check(both("REPORT"), "a ride in Carnival ends with the report");
+            ok &= in_game(p) && G64LuaActive() && G64Level() == CARNIVAL1 && G64LuaGlobal("testSum") >= sum;
+        check(ok, "CARNIVAL: both players arrive there with the album");
+        /* The ride there starts by itself. */
+        run(540);
+        check(both("REPORT"), "a ride in Carnival starts without another choice and ends with the report");
     }
     clean("Photo Safari, the rides");
     stop(e, rom, romSize);
