@@ -56,7 +56,7 @@ local GRID = 20           -- towers stand on a grid of this size
 local PATH_CLEAR = 20     -- a tower's least distance from the path's middle
 local TOWER_CLEAR = 19    -- and from another tower
 local NEAR = 14           -- a glove this near a tower stands at it
-local HOLD = 20           -- frames of L held that sell
+local HOLD = 20           -- frames of Z held that sell
 local PICKUPS = 128       -- the pick-ups a level takes in its whole life: the path's marks and every tower built
 local SAFE = 60           -- the enemies stand still while a glove or ball is this near a creep
 local PEN = 1700
@@ -666,11 +666,12 @@ local function setup()
   game.no_hurt(true)
   game.keep_ball(true)
   game.ball_forms(0)
+  game.input("no_z")
   game.checkpoints(false)
   game.pause_row("checkpoint", false)
   game.legend(1, "[R] NEXT")
-  game.legend(2, "[L] BUILD  UP  PICK")
-  game.legend(3, "HOLD [L] SELL")
+  game.legend(2, "[Z] BUILD  UP  PICK")
+  game.legend(3, "HOLD [Z] SELL")
   for p = 0, 15 do
     if game.has_player(p) then
       players[p] = nil
@@ -746,7 +747,7 @@ end
 
 ---- The players' buttons
 
-local L, R = 0x0020, 0x0010
+local Z, R = 0x2000, 0x0010
 
 local function buttons(p)
   local s = players[p]
@@ -763,7 +764,7 @@ local function buttons(p)
     end
     if pressed & R ~= 0 then
       nextPick(s)
-    elseif pressed & L ~= 0 then
+    elseif pressed & Z ~= 0 then
       s.levels[s.pick] = s.levels[s.pick] + 1
       s.picks = s.picks - 1
       s.held = -1
@@ -775,7 +776,7 @@ local function buttons(p)
   end
   local x, _, z = game.pos(p)
   local t = towerAt(x, z, NEAR)
-  if now & L ~= 0 then
+  if now & Z ~= 0 then
     if s.held >= 0 then
       s.held = s.held + 1
       if t and s.held == HOLD then
@@ -784,7 +785,7 @@ local function buttons(p)
       end
     end
   else
-    if released & L ~= 0 and s.held > 0 then
+    if released & Z ~= 0 and s.held > 0 then
       if t then
         upgrade(p, t)
       else
@@ -984,11 +985,11 @@ local function botFrame(f)
         b.goal, b.tap = nil, 0
         game.press(p)
       elseif s.picks > 0 then
-        game.press(p, (f + p) % 4 == 0 and L or 0)
+        game.press(p, (f + p) % 4 == 0 and Z or 0)
       elseif b.tap > 0 then
-        -- L held for two frames and let go: a build or an upgrade.
+        -- Z held for two frames and let go: a build or an upgrade.
         b.tap = b.tap - 1
-        game.press(p, b.tap > 0 and L or 0)
+        game.press(p, b.tap > 0 and Z or 0)
         if b.tap == 0 then
           b.goal = nil
         end
@@ -1011,7 +1012,7 @@ local function botFrame(f)
           game.press(p)
         elseif (b.goal.x - x) ^ 2 + (b.goal.z - z) ^ 2 < 5 * 5 then
           b.tap = 3
-          game.press(p, L)
+          game.press(p, Z)
         else
           game.walk(p, b.goal.x, b.goal.z)
         end
