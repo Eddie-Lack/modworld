@@ -1,4 +1,4 @@
--- run: players=2 level=38 frames=420 options=5=0
+-- run: players=2 level=38 frames=420 options=3=0,5=0
 -- in: 0 240 242 0 0 4000
 -- in: 0 246 248 0 0 8000
 -- A glove that holds its ball bounces it with B and slaps it away with A. A ball that flies fast hits the glove in its way, and the hit
@@ -42,6 +42,14 @@ function on_frame()
   if t == 380 then
     check("player 1 holds its ball", game.has_ball(1))
     b.safeUntil = 0
+    -- A glove that bounces its ball is above it. A jab reaches it there.
+    local px, py, pz = game.pos(1)
+    game.place(0, px, py - 75, pz - 30)
+    a.fx, a.fz, a.stunUntil, a.launch = 0, 1, 0, nil
+    local was = b.dmg
+    start_attack(a, MOVES.jab, 3)
+    run_attack(a)
+    check("a jab reaches a glove on top of its ball", b.dmg > was, "damage " .. b.dmg)
     local x, y, z = game.pos(1)
     b.T_x, b.T_z = x, z
     hit(a, b, MOVES.smash, 0, 1, 1.5)

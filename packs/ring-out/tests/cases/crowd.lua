@@ -14,6 +14,9 @@ function on_frame()
   end)
   if t == 200 then check("ten fighters are in the match", n == 10, "fighters " .. n) end
   if t == 990 then
+    local list, sorted = standings(), true
+    for i = 2, #list do sorted = sorted and score(list[i - 1]) >= score(list[i]) end
+    check("the board lists every fighter, the best first", #list == 10 and sorted)
     check("gloves were hit", hits > 0)
     check("the match is running", S.phase == "fight" or S.phase == "end" or S.phase == "count", S.phase)
   end
