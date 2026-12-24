@@ -121,6 +121,8 @@ local LAND_KEEP = {0.55, 0.55, 0.3, 0.06, 0.5}
 local LAND_BOUNCE = {0.32, 0.32, 0.18, 0.0, 0.3}
 -- The part of its speed a rolling ball loses each frame, on top of the game's own.
 local ROLL_DRAG = {0.03, 0.03, 0.11, 0.3, 0.0}
+-- The speed that the game takes from a ball on a green for each unit it rolls.
+local GREEN_DRAG = 1 / 17
 
 -- The bar: the cursor takes this many frames from the line to full power.
 local RISE = 26
@@ -177,7 +179,7 @@ local stickHeld = false
 local clock = 0                -- frames left on the shot clock
 local plat = {}                -- the level's platforms by tag
 local puttReach = 40           -- how far a full putt of this turn rolls
-local cupRun = 0               -- the ball at the cup: 1 while it rolls over it, 2 while it drops in
+local putting = false          -- true when the turn starts with the putter in hand
 local wet = nil                -- where the ball lies in the water, {x, z}, until the next turn
 local wetCam = nil             -- where the camera sees it from
 local rows = {}                -- the players on the board, from the top
@@ -306,6 +308,15 @@ local function total(p)
     end
   end
   return sum, par
+end
+
+-- The strokes to par. In stroke play, a hole in play counts as soon as the player is finished with it.
+local function to_par(p)
+  local sum, par = total(p)
+  if format == STROKE and phase < CARD and done[p] and strokes[p] then
+    sum, par = sum + strokes[p], par + HOLES[hole].par
+  end
+  return sum - par
 end
 
 local function rel_text(n)
@@ -538,6 +549,7 @@ local function start_turn(p)
     if PUTT_REACHES[i] >= way * 1.5 then puttReach = PUTT_REACHES[i] end
   end
   club = pick_club(p)
+  putting = club == PUTTER
   aim = pick_aim(p)
   spinX, spinY = 0, 0
   clock = shotTime
@@ -624,6 +636,7 @@ local function ranking()
   table.sort(list, function(a, b)
     if format ~= STROKE and points[a] ~= points[b] then return points[a] > points[b] end
     local ta, tb = total(a), total(b)
+    if format == STROKE then ta, tb = to_par(a), to_par(b) end
     if ta ~= tb then return ta < tb end
     return a < b
   end)
@@ -658,8 +671,7 @@ local function board_play()
     local p = list[i]
     if p and i <= 4 then
       rows[i] = p
-      local sum, par = total(p)
-      local text = "{" .. p .. "}  " .. ((format == STROKE) and rel_text(sum - par) or points[p])
+      local text = "{" .. p .. "}  " .. ((format == STROKE) and rel_text(to_par(p)) or points[p])
       if (format == MATCH or format == SKINS) and (strokes[p] or 0) > 0 then text = text .. "  SHOTS " .. strokes[p] end
       game.board(i + 1, text)
     else
@@ -779,11 +791,12 @@ function park_players()
     end
     if p == turn and (phase == FLY or phase == ROLL) then return end
     -- A ball that isn't in play stays where it lies. It waits under the tee while its player hasn't teed off or is
-    -- finished, and while another ball in the same place shows.
+    -- finished, and while another ball in the same place shows. During a putt, no other ball lies on the green.
     local x, y, z = ball_place_of(p)
     local show = not done[p]
     if p ~= turn then
       show = show and rest[p] and not (turn >= 0 and at[1] and dist2(x, z, at[1], at[3]) < 2 * BALL)
+        and not (putting and turn >= 0 and ground_kind(x, z) == GREEN)
       for i = 1, #lying do
         if show and dist2(x, z, lying[i][1], lying[i][3]) < BALL then show = false end
       end
@@ -905,9 +918,9 @@ local function draw_map(bx, bz, tx, tz)
   dot(bx, bz, 0xFFFFFF, 6)
   dot(bx, bz, (#order > 1) and COLORS[turn % 8] or 0xFFFFFF, 4)
   if format == RINGS then
-    -- A box for each ring of the hole under the map: orange once the turn's player has been through it.
+    -- A box for each ring of the hole above the map: orange once the turn's player has been through it.
     for i = 1, #h.rings do
-      box(MAP_X + (i - (#h.rings + 1) / 2) * 12, MAP_Y + MAP_H / 2 + 8, 8, 8,
+      box(MAP_X + (i - (#h.rings + 1) / 2) * 12, MAP_Y - MAP_H / 2 - 8, 8, 8,
         ringsHit[turn][i] and 0xFF9820 or 0x202020, 230)
     end
   end
@@ -990,6 +1003,12 @@ end
 
 -- ---- A shot
 
+local power_needed, launch, fly_step, roll_step
+do
+
+local cupRun = 0               -- the ball at the cup: 1 while it crosses it, 2 while it drops in
+local cupLeave = 0             -- the speed that a ball that crosses the cup has left behind it
+
 local function finish_shot(text)
   resultText = text
   set_phase(RESULT)
@@ -1066,24 +1085,24 @@ end
 
 -- The speed that rolls the ball a way along the ground, worked out from the way's end back to its start.
 local function putt_speed(x, z, a, way)
-  -- On a green, a ball loses 1/17 of a unit of speed on each unit it rolls. From this last speed it stops soon.
-  local v = 6.5 / 17
+  -- From this last speed the ball stops soon.
+  local v = 6.5 * GREEN_DRAG
   local n = max(1, int(way / 10))
   local step = way / n
   for i = n, 1, -1 do
     local d = (i - 0.5) * step
-    v = v + step * (1 / 17 + ROLL_DRAG[ground_kind(x + sin(a) * d, z + cos(a) * d)])
+    v = v + step * (GREEN_DRAG + ROLL_DRAG[ground_kind(x + sin(a) * d, z + cos(a) * d)])
   end
   return v
 end
 
 -- The power that takes the ball to the place the turn's first aim points at. A putt goes a little farther.
-local function power_needed()
-  if club == PUTTER then return (aimDist * 1.05 + 8) / puttReach end
+function power_needed()
+  if club == PUTTER then return (aimDist + clamp(aimDist * 0.2, 2, 8)) / puttReach end
   return aimDist / (CLUBS[club].carry * LIE_CARRY[lie_of(turn)][CLUBS[club].class])
 end
 
-local function launch(pw, late)
+function launch(pw, late)
   local lie = lie_of(turn)
   local c = CLUBS[club]
   strokes[turn] = strokes[turn] + 1
@@ -1117,7 +1136,7 @@ local function launch(pw, late)
   set_phase(FLY)
 end
 
-local function fly_step()
+function fly_step()
   local f = fly
   local ax, ay, az = f.x, f.y, f.z
   f.time = f.time + 1
@@ -1163,7 +1182,7 @@ local function fly_step()
   game.ball_place(turn, f.x, f.y, f.z)
 end
 
-local function roll_step()
+function roll_step()
   local h = HOLES[hole]
   local x, y, z = game.ball_pos(turn)
   local vx, vy, vz = game.ball_speed(turn)
@@ -1196,9 +1215,11 @@ local function roll_step()
       -- One that came through the air goes around the rim when it isn't near the middle.
       onRim = true
     else
-      cupRun = (speed > ((club == PUTTER) and max(0.6, 1.6 * (1 - off * off)) or 1.2)) and 1 or 2
+      cupRun = (speed > ((club == PUTTER) and max(0.6, 2 * (1 - off * off)) or 1.2)) and 1 or 2
+      -- Crossing the cup costs what the same way on the green costs, and a little for the far rim.
+      cupLeave = max(0.3, speed - 2 * CUP_RADIUS * sqrt(max(0, 1 - off * off)) * GREEN_DRAG - 0.1)
     end
-  elseif toCup < CUP_RADIUS + 2 and y < h.cup[2] + BALL - 5 then
+  elseif cupRun == 0 and toCup < CUP_RADIUS + 2 and y < h.cup[2] + BALL - 5 then
     cupRun = 2
   end
   if onRim then
@@ -1215,15 +1236,19 @@ local function roll_step()
     end
   end
   if cupRun == 1 then
-    if toCup < CUP_RADIUS + 3 then
-      -- Too fast to drop, it rolls over the cup. A fast ball loses speed there.
-      local keep = (speed > 2) and 0.85 or 1
-      if speed < 0.6 then cupRun = 2 end
-      game.ball_place(turn, x, h.cup[2] + BALL, z)
-      game.ball_push(turn, vx * keep, 0, vz * keep)
+    if speed < 0.6 then
+      cupRun = 2
       return
     end
-    cupRun = 0
+    -- Too fast to drop, it sinks a little over the cup and slows down at the far rim. The nearest part of the rim, now
+    -- or a frame on, holds it up: a ball that sinks more than that hits the cup's wall and stops.
+    local over = toCup < CUP_RADIUS + 1
+    local free = clamp(CUP_RADIUS - 1 - max(toCup, dist2(x + vx, z + vz, h.cup[1], h.cup[3])), 0, 7.5)
+    local keep = over and 1 or min(1, cupLeave / speed)
+    game.ball_place(turn, x, h.cup[2] + sqrt(BALL * BALL - free * free), z)
+    game.ball_push(turn, vx * keep, 0, vz * keep)
+    if over then return end
+    vx, vz, y, cupRun = vx * keep, vz * keep, h.cup[2] + BALL, 0
   elseif cupRun == 2 then
     -- The ball drops to the cup's floor.
     inCup = inCup + 1
@@ -1261,6 +1286,8 @@ local function roll_step()
     if kind == GREEN or toCup < 200 then text = text .. "  " .. int(toCup / YARD) .. "Y" end
     finish_shot(text)
   end
+end
+
 end
 
 -- ---- The phases

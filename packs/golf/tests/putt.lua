@@ -1,5 +1,6 @@
 -- Hole 1, from a place on the green, 55 units from the cup. A full putt is far too hard: the ball rolls over the cup
--- and on, close to the ground. The next putts have the right power and drop.
+-- and on, close to the ground, about as far as the bar says (105 units past the cup). The next putts have the right
+-- power and drop.
 BOT_OPTIONS = {HOLES = 1}
 BOT_POWER = 1
 local cup = HOLES[1].cup
@@ -16,6 +17,6 @@ function test_frame()
     seen = true
     TEST_TEXT = string.format("putts: a hard one stopped %d units past the cup and rose %d, and the hole took %d strokes",
       past // 1, top // 1, golf_total(0))
-    TEST_OK = (past > 20 and top < 5 and golf_total(0) >= 2 and golf_total(0) <= 4) and 1 or 0
+    TEST_OK = (past > 75 and past < 135 and top < 5 and golf_total(0) >= 2 and golf_total(0) <= 4) and 1 or 0
   end
 end
