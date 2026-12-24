@@ -338,8 +338,10 @@ local function settle()
   end
 end
 
--- Throws a glove in a direction for some frames. The game caps a glove's speed at 14 units a frame, so a throw's
--- strength is its length: one push alone moves a glove 14 units on dry ground, however hard it is.
+-- Throws a glove in a direction for some frames, at the same speed for every glove, so a throw's strength is its
+-- length. The game caps a glove's speed at 14 units a frame, but at 35 from its first cartwheel to the level's end.
+-- So a throw adds only the speed that the glove lacks: a fixed push would send some gloves twice as far as others.
+local THROW_SPEED = 14
 local function throw(p, nx, nz, frames)
   fling[p] = {x = nx, z = nz, last = f + frames - 1}
 end
@@ -347,8 +349,8 @@ end
 local function run_flings()
   for _, p in ipairs(inp) do
     local t = fling[p]
-    if t then
-      game.push(p, t.x * 20, 0, t.z * 20)
+    if t and V[p] then
+      game.push(p, t.x * THROW_SPEED - V[p].x, 0, t.z * THROW_SPEED - V[p].z)
       if f >= t.last then
         fling[p] = nil
       end
@@ -449,8 +451,8 @@ end
 -- looks at. With own_view = true, the players who are in play with the game's own camera.
 
 local function ring_eye()
-  -- A little to the left: the board covers less of the ring.
-  return CX - 22, 370, CZ + 470, CX - 22, 0, CZ + 5
+  -- To the left of the ring: its edge stands clear of the board's names.
+  return CX - 70, 420, CZ + 533, CX - 70, 0, CZ + 5
 end
 
 local function stage_eye()
@@ -483,7 +485,7 @@ games[1] = {
     local limit = solo and 30 or 45
     hud.info = "TIME " .. seconds_left(limit, t)
     -- The throws grow with the time.
-    bumps(alive_list(), 1.0 + t / 300)
+    bumps(alive_list(), 1.5 + t / 90)
     if solo then
       hunter_shove(2, 3)
     end
@@ -1105,9 +1107,9 @@ games[9] = {
     spread(140)
     S.big, S.potion, S.next, S.hunters, S.left = {}, false, 0, {}, 0
     show_potion(false)
-    -- Between two gloves alone, the potion is weaker and hits after a second: it doesn't decide the round at once.
+    -- Between two gloves alone, the potion is shorter and hits after a second: it doesn't decide the round at once.
     local two = #inp == 2
-    S.long, S.wait, S.throw = two and 80 or 120, two and 20 or 0, two and 4 or 6
+    S.long, S.wait = two and 80 or 120, two and 20 or 0
   end,
   start = function()
     S.next = f + 80
@@ -1154,7 +1156,8 @@ games[9] = {
     for _, p in ipairs(list) do
       hud.mine[p] = (S.big[p] or 0) > f and {"BIG", RED} or nil
     end
-    bumps(list, 0.6 + t / 1200)
+    -- The throws grow with the time.
+    bumps(list, 0.6 + t / 200)
     -- A big glove's touch throws a small glove away from it.
     for _, a in ipairs(list) do
       if (S.big[a] or 0) > f and S.big[a] - f <= S.long - S.wait then
@@ -1164,7 +1167,7 @@ games[9] = {
             local key = 256 + a * 16 + b
             if d < 55 and (bumpAt[key] or -99) + 20 <= f then
               bumpAt[key] = f
-              throw(b, nx, nz, S.throw)
+              throw(b, nx, nz, 6 + t // 80)
               effect("burst", between(P[a], P[b]))
             end
           end

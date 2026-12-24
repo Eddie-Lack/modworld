@@ -12,6 +12,7 @@
  *          that no one pulls, and a match that two players win.
  *   join   six players, two at the start: players who join during a round, and players who leave on their turn, as
  *          a whole team, as the giant, down to one player, and back up to two.
+ *   throws two players: a throw is as fast for a glove that did a cartwheel as for one that did not.
  *   many   eight players who press at random through 3000 frames.
  *   solo   one player through every minigame.
  *
@@ -715,6 +716,34 @@ static void many(Engine *e, const void *boot) {
     stop(e, rom, romSize);
 }
 
+/* ---- throws: a cartwheel raises the game's cap on a glove's speed, and a throw must not show it */
+
+static void one_cartwheel(void) {
+    if (num("tPhase") == PICK && num("tCart") == 0 && now % 20 < 2)
+        press[1] = Z;
+}
+
+static void throws(Engine *e, const void *boot) {
+    unsigned long romSize = 0;
+    const uint8_t *rom = engine_rom(e, &romSize);
+    char text[400];
+    double top[2];
+    int frames;
+    if (!start(e, boot, 2, 3u, "tests/throws.lua"))
+        return;
+    drive = one_cartwheel;
+    frames = until(PLAY, 2000);
+    run(60);
+    first();
+    top[0] = G64LuaGlobal("tTop0"), top[1] = G64LuaGlobal("tTop1");
+    snprintf(text, sizeof text,
+             "throws: only player 1 did a cartwheel (%d), and the same throw moves the gloves at %.1f and %.1f units a frame",
+             num("tCart"), top[0], top[1]);
+    check(frames >= 0 && num("tCart") == 2 && top[0] > 10 && fabs(top[0] - top[1]) < 2, text);
+    clean("throws");
+    stop(e, rom, romSize);
+}
+
 /* ---- solo: one player through every minigame */
 
 static void solo(Engine *e, const void *boot) {
@@ -784,6 +813,8 @@ int main(int argc, char **argv) {
         ties(e, boot);
     if (!only || !strcmp(only, "join"))
         joins(e, boot);
+    if (!only || !strcmp(only, "throws"))
+        throws(e, boot);
     if (!only || !strcmp(only, "many"))
         many(e, boot);
     if (!only || !strcmp(only, "solo"))
