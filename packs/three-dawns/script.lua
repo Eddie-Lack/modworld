@@ -715,6 +715,56 @@ local function draw(e, half)
   end
 end
 
+-- ---- The computer's players
+--
+-- The Debug menu's Bots: the first bot uses the menu, one row every 30 seconds of the session's clock. The others
+-- wander.
+local BOT_PLAN = { "GO ATLANTIS", "TIME", "NOTES", "TIME", "TOWN", "BANK", "GO CARNIVAL", "CHARM", "SKIP", "TOWN",
+  "GO PIRATES", "SKIP", "TOWN", "BANK", "GO PREHISTORIC", "SKIP", "TOWN", "DAWN" }
+local botWant, botTime = nil, 0
+
+local function bot_frame(moving)
+  local lead = nil
+  for _, p in ipairs(players()) do
+    if game.bot(p) then
+      lead = p
+      break
+    end
+  end
+  if not lead or moving then
+    botWant = nil
+    return
+  end
+  local c = game.clock()
+  if not botWant and not owner and c % 600 == 300 then
+    botWant, botTime = BOT_PLAN[c // 600 % #BOT_PLAN + 1], 0
+  end
+  if not botWant then
+    return
+  end
+  -- One press every four frames.
+  botTime = botTime + 1
+  if botTime % 4 ~= 1 then
+    game.press(lead)
+  elseif owner ~= lead then
+    if owner or botWant == "CLOSE" then
+      botWant = nil
+    else
+      game.press(lead, L_BUTTON)
+    end
+  elseif botWant == "CLOSE" or botTime > 120 then
+    game.press(lead, L_BUTTON)
+    botWant = "CLOSE"
+  elseif rows()[cursor][1]:sub(1, #botWant) == botWant then
+    game.press(lead, A_BUTTON)
+    if botWant ~= "DAWN" or sure then
+      botWant = "CLOSE"
+    end
+  else
+    game.press(lead, DOWN)
+  end
+end
+
 -- ---- The frame
 
 local exitHit = false
@@ -788,6 +838,7 @@ function on_frame()
     world_frame(e, half)
   end
   menu_frame(moving or fall ~= nil)
+  bot_frame(moving or fall ~= nil)
   if owner or game.frame() % 5 == 0 then
     draw(e, half)
   end
