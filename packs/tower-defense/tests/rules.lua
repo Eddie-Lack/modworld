@@ -73,8 +73,13 @@ local function buildRules()
   check(towers[3].level == 2, "and goes on with the next pick")
   local k, before = towers[1].pickup, s.gold
   sell(0, towers[1])
-  local _, _, _, _, there = game.pickup(k)
-  check(#towers == 2 and s.gold == before + 175 and not there, "a sale gives 70 percent back and removes the tower")
+  local px = game.pickup(k)
+  check(#towers == 2 and s.gold == before + 175 and px == PEN, "a sale gives 70 percent back and removes the tower")
+  -- The sold DART's pick-up serves again: no build is used.
+  local left = G.builds
+  s.choice = 1
+  build(0, 0, -120)
+  check(#towers == 3 and towers[3].pickup == k and G.builds == left and game.pickup(k) == 0, "a sale gives the build back")
   s.gold = 200
   interest()
   check(s.gold == 208, "interest of 4 percent")
@@ -84,6 +89,61 @@ local function buildRules()
   end
   s.gold = 0
   check(G.builds == 128 - 10 - 3, "the builds left count each tower once")
+  -- Each of the two players may build half of the towers. The two DARTs and the TIDE that were sold can stand again.
+  s.choice = 1
+  check(buildsLeft(0) == 59 - 3 + 2 and buildsLeft(1) == 59, "each player has an equal share of the builds")
+  s.choice = 3
+  check(buildsLeft(0) == 59 - 3 + 1, "a sale gives back a build of its kind")
+  s.built, s.gold, s.choice = 59, 1000, 2
+  build(0, 0, -120)
+  gives(0, "NO BUILDS LEFT", "no tower past a player's share")
+  s.built, s.gold = 3, 0
+  -- A build time gets short when no player can buy.
+  local other = players[1]
+  local gold, picks, own = other.gold, other.picks, s.picks
+  G.timer, s.picks = game.frame() + 300, 0
+  shortenBuildTime()
+  check(G.timer == game.frame() + 300, "a build time stays while a player has gold or a pick")
+  other.gold, other.picks = 39, 0
+  shortenBuildTime()
+  check(G.timer == game.frame() + 100, "a build time gets short when nobody can buy a tower")
+  -- After the first wave, gold keeps the build time only for a player who did something in the last 100 frames.
+  other.gold, G.timer, G.wave = 200, game.frame() + 300, 1
+  s.activeAt, other.activeAt, G.buildAt = 0, game.frame(), 0
+  shortenBuildTime()
+  check(G.timer == game.frame() + 300, "a build time stays while a player with gold does something")
+  other.activeAt = game.frame() - 100
+  shortenBuildTime()
+  check(G.timer == game.frame() + 100, "a build time gets short when all stand idle")
+  G.wave = 0
+  other.gold, other.picks, s.picks = gold, picks, own
+  -- A press that starts before a pick is open picks nothing.
+  s.pickAt = game.frame() + 1
+  s.last = 0
+  local real = game.buttons
+  game.buttons = function()
+    return Z
+  end
+  buttons(0)
+  check(s.picks == own and s.held == -1, "a new pick takes no button at first")
+  game.buttons = real
+  s.last = 0
+end
+
+-- The bounty, armor and mending, with a creep of its own.
+local function hitRules()
+  local a, b = players[0], players[1]
+  a.gold, a.part, b.gold, b.part = 0, 0, 0, 0
+  local c = {health = 100, max = 100, low = 100, element = 0, armor = 0, bounty = 80, x = 0, z = 0, hop = 0}
+  hit(c, 25, 0, 0)
+  check(a.gold == 15 and b.gold == 5, "a hit pays half to the owner and half to the team")
+  c.health = 90
+  hit(c, 15, 0, 1)
+  check(a.gold == 15 and b.gold == 5, "health that was mended pays nothing again")
+  c.armor = 10
+  hit(c, 10, 0, 0)
+  check(c.health == 72, "a part of each hit gets through armor")
+  a.gold, a.part, b.gold, b.part = 0, 0, 0, 0
 end
 
 local old_frame = on_frame
@@ -94,10 +154,19 @@ function on_frame()
   if G.phase == "wait" then
     return
   end
+  for _, c in ipairs(creeps) do
+    local _, y = game.enemy(c.slot.k)
+    check(c.laps > 0 or c.d < 20 or y > -10, "the creeps walk on the floor")
+  end
   if run == 1 then
+    local lead = creeps[1]
+    if step == 1 and lead and lead.laps == 0 and math.abs(lead.d - G.length / 2) > 20 then
+      check(G.rush == (lead.d < G.length / 2), "without a tower the creeps rush to the middle of the path")
+    end
     if step == 0 then
       step = 1
       buildRules()
+      hitRules()
       G.timer = f + 1
     elseif step == 1 and G.phase == "wave" and G.lives < 30 then
       -- The first grunt reached the end: one life, and it walks again.
@@ -117,7 +186,7 @@ function on_frame()
     elseif step == 3 and G.phase == "wave" and G.wave == 5 and G.lives < 29 then
       step = 4
       check(G.lives == 24 and creeps[1].boss, "a boss's leak takes five lives")
-      check(creeps[1].max == waveHealth(5) * 16, "a boss has 16 creeps' health")
+      check(creeps[1].max == waveHealth(5) * 12, "a boss has 12 creeps' health")
       G.lives = 5
     elseif step == 4 and G.phase == "lost" then
       step = 5
@@ -145,10 +214,11 @@ function on_frame()
       check(creeps[1].slow == 50, "a TIDE tower at level 3 slows by half")
     elseif (step == 1 or step == 2) and G.phase == "won" then
       step = 3
-      -- Wave 1 pays 73 a player's share times the scale for two players, by the creep, and 24 for the wave.
-      local bounty = int(73 * 1.75) // 12 * 12
+      -- Wave 1 pays 73 times the scale for two players, three quarters of it to the only owner, and 24 for the wave.
+      local bounty = 73 * 1.75
       check(G.lives == 30, "no leak past the towers")
-      check(s.gold == bounty + 24 and players[1].gold == 24, "the kills pay the towers' owner, the wave pays both")
+      check(s.gold == int(bounty * 0.75) + 24 and players[1].gold == int(bounty * 0.25) + 24,
+            "the hits pay the towers' owner and the team, the wave pays both")
     end
   elseif run == 3 and step == 0 then
     step = 1

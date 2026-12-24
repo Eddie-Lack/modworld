@@ -7,7 +7,8 @@
  *     item and course open). The script holds both cameras. Both players raise the viewfinder and take pictures.
  *     Player 0 throws bait, then a popper, and whistles, and turns its camera with the stick. The report shows,
  *     the album gets its scores, and the menu comes back. The album's page shows.
- *     A second ride shows the dark glove. Then the players choose Carnival and both arrive there with the album.
+ *     A second ride shows the dark glove. Then the players choose Carnival, both arrive there with the album, and
+ *     the ride starts.
  *   - The pack as it is, Atlantis 1, two players: a closed course moves no one, and B throws nothing.
  *   - No machine is told of a desync, and every hash check of the host matches.
  *
@@ -253,10 +254,11 @@ static const char extra[] =
     "  if k then testProps = testProps + 1; return tDisguise(p, k) end\n"
     "  return tDisguise(p)\n"
     "end\n"
-    "testCams, testD0x, testD0z, testD1x, testD1z = 0, 0, 1, 0, 1\n"
+    "testCams, testD0x, testD0z, testD1x, testD1z, testLift, testOff, testLow = 0, 0, 1, 0, 1, 0, 0, 0\n"
     "local tCamera = game.camera\n"
     "game.camera = function(p, x, y, z, ax, ay, az)\n"
     "  if not x then return tCamera(p) end\n"
+    "  if mode == 'report' then return tCamera(p, x, y, z, ax, ay, az) end\n"
     "  testCams = testCams + 1\n"
     "  if p == 0 then testD0x, testD0z = (ax - x) / 100, (az - z) / 100 end\n"
     "  if p == 1 then testD1x, testD1z = (ax - x) / 100, (az - z) / 100 end\n"
@@ -265,6 +267,16 @@ static const char extra[] =
     "local tFrame = on_frame\n"
     "function on_frame()\n"
     "  tFrame()\n"
+    "  local _, prop = game.prop_pos(0)\n"
+    "  local _, glove = game.pos(0)\n"
+    "  if prop and glove and prop - glove > testLift then testLift = prop - glove end\n"
+    "  for k, c in pairs(creatures) do\n"
+    "    local x, y, z, _, alive = game.enemy(k)\n"
+    "    if alive and c.kind == 12 and mode == 'ride' then testLow = math.max(testLow, c.hy - y) end\n"
+    "    if alive and (c.state == 'jump' or c.state == 'flee' or c.state == 'lured') then\n"
+    "      testOff = math.max(testOff, math.abs(x - c.x), math.abs(z - c.z))\n"
+    "    end\n"
+    "  end\n"
     "  testSum = 0\n"
     "  for k = 0, 12 do testSum = testSum + (game.session(k) or 0) end\n"
     "end\n";
@@ -281,25 +293,25 @@ static int both(const char *start) {
     return ok;
 }
 
-/* A ride of 300 frames starts at the test's frame 100 and again at 720. */
+/* The first ride of 300 frames starts 60 frames after the choice. */
 static const press ridePlan[] = {
-    {0, 100, 103, A, 0},                          /* the menu: ATLANTIS */
-    {0, 170, 470, Z, 0},      {1, 170, 470, Z, 0}, /* the viewfinder is up */
-    {0, 200, 202, A | Z, 0},  {1, 210, 212, A | Z, 0}, {0, 230, 232, A | Z, 0}, {1, 250, 252, A | Z, 0},
-    {0, 260, 262, B | Z, 0},                      /* bait */
-    {0, 300, 302, A | Z, 0},  {1, 305, 307, A | Z, 0},
-    {0, 320, 322, R | Z, 0},  {0, 330, 332, B | Z, 0}, /* the popper */
-    {0, 350, 352, A | Z, 0},  {1, 356, 358, A | Z, 0},
-    {0, 380, 382, C_UP | Z, 0},                   /* the whistle */
-    {0, 395, 397, A | Z, 0},  {1, 400, 402, A | Z, 0}, {0, 430, 432, A | Z, 0},
-    {0, 440, 455, 0, 80},                         /* player 0 turns the camera to the right */
+    {0, 124, 127, A, 0},                          /* the menu: ATLANTIS */
+    {0, 185, 485, Z, 0},      {1, 185, 485, Z, 0}, /* the viewfinder is up */
+    {0, 215, 217, A | Z, 0},  {1, 225, 227, A | Z, 0}, {0, 245, 247, A | Z, 0}, {1, 265, 267, A | Z, 0},
+    {0, 275, 277, B | Z, 0},                      /* bait */
+    {0, 315, 317, A | Z, 0},  {1, 320, 322, A | Z, 0},
+    {0, 335, 337, R | Z, 0},  {0, 345, 347, B | Z, 0}, /* the popper */
+    {0, 365, 367, A | Z, 0},  {1, 371, 373, A | Z, 0},
+    {0, 395, 397, C_UP | Z, 0},                   /* the whistle */
+    {0, 410, 412, A | Z, 0},  {1, 415, 417, A | Z, 0}, {0, 445, 447, A | Z, 0},
+    {0, 455, 470, 0, 80},                         /* player 0 turns the camera to the right */
 };
 
 static void ride(Engine *e, const void *boot, const char *script) {
     unsigned long romSize = 0;
     const uint8_t *rom = engine_rom(e, &romSize);
     char text[300];
-    double shots, none, sum, same;
+    double shots, none, sum, same, right;
     int i, p, ok;
     if (!start(e, boot, 2, script, extra))
         return;
@@ -307,7 +319,7 @@ static void ride(Engine *e, const void *boot, const char *script) {
     planCount = (int)(sizeof ridePlan / sizeof ridePlan[0]);
     run(95);
     check(both("PHOTO SAFARI"), "the menu shows in both games");
-    run(120);
+    run(160);
     in_game(1);
     check(G64LuaGlobal("testProps") == 2 && G64LuaGlobal("testCams") > 0,
           "the ride starts: both players are props, and the script holds their cameras");
@@ -317,6 +329,12 @@ static void ride(Engine *e, const void *boot, const char *script) {
     snprintf(text, sizeof text,
              "player 0's stick turns its camera: the two cameras' directions give %.2f (1 is the same)", same);
     check(same < 0.9, text);
+    /* With x to the right and z toward the viewer, the right of a direction (x, z) is (-z, x). */
+    right = G64LuaGlobal("testD0z") * G64LuaGlobal("testD1x") - G64LuaGlobal("testD0x") * G64LuaGlobal("testD1z");
+    check(right > 0, "the stick to the right turns the camera to the right");
+    snprintf(text, sizeof text, "the shutter button leaves the view's height as it is (%.0f units higher)",
+             G64LuaGlobal("testLift"));
+    check(G64LuaGlobal("testLift") == 0, text);
     shots = G64LuaGlobal("testShots");
     none = G64LuaGlobal("testNone");
     snprintf(text, sizeof text, "pictures: %.0f with a subject, %.0f without", shots, none);
@@ -326,6 +344,12 @@ static void ride(Engine *e, const void *boot, const char *script) {
              G64LuaGlobal("testBait"), G64LuaGlobal("testPop"), G64LuaGlobal("testLured"),
              G64LuaGlobal("testFeed"), G64LuaGlobal("testJump"), G64LuaGlobal("testDance"));
     check(G64LuaGlobal("testBait") == 1 && G64LuaGlobal("testPop") == 1 && G64LuaGlobal("testDance") > 0, text);
+    snprintf(text, sizeof text, "the script's creatures are where it puts them (%.0f units off)",
+             G64LuaGlobal("testOff"));
+    check(G64LuaGlobal("testOff") < 1, text);
+    snprintf(text, sizeof text, "every LIONFISH stays in its water (%.0f units under its first place)",
+             G64LuaGlobal("testLow"));
+    check(G64LuaGlobal("testLow") < 60, text);
     run(120);
     check(both("REPORT"), "the ride ends with the report in both games");
     in_game(0);
@@ -400,14 +424,11 @@ static void ride(Engine *e, const void *boot, const char *script) {
         run(200);
         ok = 1;
         for (p = 0; p < 2; p++)
-            ok &= in_game(p) && G64LuaActive() && G64Level() == CARNIVAL1 && G64LuaGlobal("testSum") >= sum &&
-                  board_is("PHOTO SAFARI");
-        check(ok, "CARNIVAL: both players arrive there, with the album and the menu");
-        /* A ride there. */
-        go[0].p = 0, go[0].from = now + 5, go[0].to = now + 7, go[0].buttons = A;
-        go[1].p = 0, go[1].from = now + 90, go[1].to = now + 380, go[1].buttons = Z;
-        run(480);
-        check(both("REPORT"), "a ride in Carnival ends with the report");
+            ok &= in_game(p) && G64LuaActive() && G64Level() == CARNIVAL1 && G64LuaGlobal("testSum") >= sum;
+        check(ok, "CARNIVAL: both players arrive there with the album");
+        /* The ride there starts by itself. */
+        run(540);
+        check(both("REPORT"), "a ride in Carnival starts without another choice and ends with the report");
     }
     clean("Photo Safari, the rides");
     stop(e, rom, romSize);

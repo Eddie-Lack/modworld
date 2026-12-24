@@ -49,7 +49,7 @@ tap 0 2000
 run 12
 num tCount == 3
 num tSum == 462
-show 0 CARTWHEEL + DOUBLE JUMP + FIST SLAM
+show 0 DOUBLE JUMP + FIST SLAM
 run 46
 num tScore == 1536
 num tBest == 1386
@@ -78,17 +78,21 @@ run 8
 tap 0 2000
 run 12
 show 0 COMET
+show 0 * 4
 run 60
+# The special trick empties the meter.
+num tLit == 0
+num tSpecial == 0
 num tGoals == 35072
 # Frames 620 to 720: the letters and the secret garib.
 run 200
 num tGoals == 47360
-# The run ends at frame 61 + 1200. The results and the board follow.
-run 520
+# The run ends at frame 91 + 1200. The results and the board follow.
+run 550
 num tPhase == 4
-board 1 * SCORE 8000
-board 2 - HIGH SCORE 20000
-board 5 * LETTERS
+board 1 SCORE 8000
+board 2 HIGH SCORE 20000
+board 5 LETTERS G L O V E
 show 0 BEST COMBO
 run 260
 num tPhase == 2

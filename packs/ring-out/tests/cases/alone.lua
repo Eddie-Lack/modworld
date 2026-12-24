@@ -7,6 +7,6 @@ function on_frame()
   local t = game.frame()
   if t == 490 then
     check("the match runs", S.phase == "fight" and S.fighters[0] ~= nil, S.phase)
-    check("a level that is no stage gets a ring", S.stage ~= nil and (STAGES[game.level()] ~= nil or S.stage.marks == true))
+    check("a level that is no stage gets a ring", S.stage ~= nil and (STAGES[game.level()] ~= nil or S.stage.marks ~= nil))
   end
 end

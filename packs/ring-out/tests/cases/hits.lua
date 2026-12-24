@@ -1,4 +1,4 @@
--- run: players=2 level=38 frames=640 options=5=0
+-- run: players=2 level=38 frames=640 options=3=0,5=0
 -- in: 0 160 162 0 0 4000
 -- in: 0 190 215 0 0 4000
 -- in: 1 262 300 0 0 0010

@@ -1,4 +1,4 @@
--- The shot clock at 30 seconds, hole 2 alone. Nobody presses on the first shot. The clock plays it.
+-- The shot clock at 30 seconds, hole 2 alone, 2 players. Nobody presses on the first shot. The clock plays it.
 BOT_OPTIONS = {["SHOT TIME"] = 1, ["FIRST HOLE"] = 2, HOLES = 1}
 BOT_IDLE = true
 local aimFrom, shotAt, seen = 0, 0, false

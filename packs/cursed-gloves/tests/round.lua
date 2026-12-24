@@ -4,6 +4,8 @@
 -- moves gloves, asks the test program for a button (tPressP and tPressB), or copies the script's state into global
 -- variables that the test program reads. tMark counts the moments at which the test program looks at the screens.
 
+-- A function of its own: Lua allows 200 local names in one.
+(function()
 local T = {spots = {}, steps = {}, ready = 330, round = 4800, share = 4}
 tStep, tStepAt, tFail, tPressP, tPressB, tJoin, tSpots, tMark, tDone = 1, 0, 0, -1, 0, 0, 0, 0, 0
 tHeldZ, tLate = 0, 0
@@ -13,6 +15,7 @@ ready_frames = function() return T.ready end
 round_frames = function() return T.round end
 share = function() return T.share end
 END_FRAMES = 60
+SAFE_FRAMES, LINGER = 0, 0
 HEX_FUSE, HEX_WARN = 80, 60
 
 local B_, L_, A_, Z_, R_, DR_ = 0x4000, 0x0020, 0x8000, 0x2000, 0x0010, 0x0100
@@ -152,6 +155,7 @@ W(4)
 D(function()
   local p = T.t[1]
   tOutAlive, tOutCause, tOutBody, tOutIsOut = num(alive[p]), cause_of(p), body[p] or 0, num(game.out(p))
+  tExtraHidden = extraTold
   tOutWatch, tExtra, tVenomLeft, tOutDoer = watched[p] or -1, extra, num(venom[T.c]), doer[p] or -1
   local x, y, z = game.clone_pos(p)
   local gx, gy, gz = game.pos(p)
@@ -165,7 +169,7 @@ D(function() home(T.c); onto(T.s, T.t[1]) end)
 W(3)
 P(s, L_)
 D(function()
-  tFound, tFoundList = num(found[T.t[1]]), #foundList
+  tFound, tFoundList, tExtraTold = num(found[T.t[1]]), #foundList, extraTold
   tTrace = trace[T.s] and trace[T.s][1] or -1
   tCard = cards[T.s] and #cards[T.s][1] or 0
   home(T.s)
@@ -244,13 +248,15 @@ P(c, A_)
 P(c, Z_)
 U(function() return points[T.s] < 100 end, 200)
 D(function() tSlamS, tSlamT, tSlamCause = points[T.s], points[T.t[4]], lastHit[T.s] and CAUSES[lastHit[T.s][3]] or 0 end)
--- The cursed glove slaps the seer and the last true glove out.
-D(function() T.charmsWas = charms[T.c] end)
+-- The cursed glove slaps the seer and the last true glove out. It gets points back for each: KILL_POINTS for the seer,
+-- as in a round with more cursed gloves, and all for the true glove.
+D(function() T.charmsWas, points[T.c], tLone, lone = charms[T.c], 50, num(lone), false end)
 slaps(c, s)
-D(function() tSeerCharm = charms[T.c] - T.charmsWas end)
+D(function() tSeerCharm, tKillPoints = charms[T.c] - T.charmsWas, points[T.c]; points[T.c], lone = 50, true end)
 slaps(c, t(4))
 U(function() return phase == "end" end, 100)
 D(function()
+  tLonePoints = points[T.c]
   tWinner1 = winner == "cursed" and 1 or winner == "true" and 2 or 0
   tTrustMin = 1000
   for p = 0, 5 do tTrustMin = math.min(tTrustMin, trust[p]) end
@@ -281,7 +287,8 @@ D(function() tHeldZ = pouch[T.c] or 0 end)
 P(c, R_)
 P(c, R_)
 P(c, A_)
-D(function() tVanishCharms = charms[T.c] end)
+W(2)
+D(function() tVanishCharms, tVanishOn = charms[T.c], num(vanished[T.c] and game.prop_pos(T.c) ~= nil) end)
 P(c, R_)
 P(c, A_)
 D(function() tFrogCharms = charms[T.c] end)
@@ -301,6 +308,7 @@ U(function() return phase == "end" end, 700)
 D(function()
   tWinner2 = winner == "cursed" and 1 or winner == "true" and 2 or 0
   tTrustA, tTrustV = trust[T.a], trust[T.v]
+  tVanishOff = num(not vanished[T.c] and game.prop_pos(T.c) == nil)
   T.round, T.share = 4800, 3
   HEX_FUSE = 400
 end)
@@ -318,7 +326,14 @@ D(function()
   end
   tPercentA = percent[T.a]
   onto(T.a, T.w)
+  -- A slap in the safe time.
+  SAFE_FRAMES = 100000
 end)
+W(3)
+P(a, B_)
+D(function() tSafePoints, SAFE_FRAMES = points[T.w], 0 end)
+W(12)
+D(function() onto(T.a, T.w) end)
 mark() -- 9: the cursed see each other
 W(3)
 P(a, B_)
@@ -392,3 +407,4 @@ function on_frame()
     tStep, tStepAt = tStep + 1, f
   end
 end
+end)()

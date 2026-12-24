@@ -1,4 +1,4 @@
--- run: players=2 level=38 frames=1700 options=1=1,5=0
+-- run: players=2 level=38 frames=1700 options=3=0,1=1,5=0
 -- in: 0 1390 1415 0 0 4000
 -- A match on time: a minute with no ring-out ends in a tie, and the tied gloves fight a sudden death with high
 -- damage. The first ring-out ends it.

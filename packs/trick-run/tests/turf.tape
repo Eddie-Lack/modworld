@@ -51,6 +51,6 @@ tap 1 8000
 run 80
 num tTurf0 == 1
 num tTurf1 == 0
-run 900
+run 930
 num tPhase == 4
 num tWinner == 0

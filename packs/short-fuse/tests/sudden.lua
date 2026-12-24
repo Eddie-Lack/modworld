@@ -1,9 +1,10 @@
--- Sudden death: when the round's time is up, bombs fall from above until the round ends.
+-- Sudden death: when the round's time is up, bombs fall from above until the round ends. The players
+-- stand at the walls, past the play circle.
 -- option 1 1
 drive(function(f)
   if f == 118 then
-    put(0, 100, 60)
-    put(1, -100, -60)
+    put(0, 285, 0)
+    put(1, -285, 0)
   end
 end, function(f)
   if f == GO + 1190 then check(sf_blasts == 0 and #bombs == 0 and phase == "play", "nothing falls before the time is up") end

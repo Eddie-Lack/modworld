@@ -17,6 +17,7 @@ local function stand(a, b, dz, ax, az)
   ax, az = ax or st.cx, az or st.cz
   for _, f in ipairs({fa, fb}) do
     f.launch, f.attack, f.stunUntil, f.coolUntil, f.safeUntil, f.settle = nil, nil, 0, 0, 0, nil
+    f.backAt, f.eye = nil, nil
     f.guard, f.guarding, f.bDown, f.charging, f.slamUntil = GUARD_FULL, false, nil, false, 0
   end
   put(fa, ax, az, 0)

@@ -1,5 +1,5 @@
 -- An arena's places: each glove starts on the floor inside the play circle, a bomb can be laid there, items fall
--- inside the circle, and a bomb that is thrown at the edge stays inside.
+-- inside the circle, and a bomb that is thrown at the end of the floor stays on it.
 -- input 0 122 123 4000
 drive(function(f)
   if f == 130 then
@@ -8,8 +8,12 @@ drive(function(f)
       dropItem(randomItem(), x, z)
     end
   end
+  -- Player 0 may have stood where an item came down.
+  if f == 134 then P[0].hearts = 0 end
   if f == 135 then
-    local b = newBomb(1, arena.x + arena.r - 30, floorY + 40, arena.z, FLYING)
+    floorEnd = arena.r
+    while open(arena.x + floorEnd + 5, floorY + 40, arena.z) do floorEnd = floorEnd + 5 end
+    local b = newBomb(1, arena.x + floorEnd - 30, floorY + 40, arena.z, FLYING)
     b.vx, b.vy, b.thrower, b.bounced = 11, 9, 1, false
     edge = b
   end
@@ -33,8 +37,8 @@ end, function(f)
     check(inside, "every item is inside the play circle")
   end
   if f == 160 then
-    local d = ((edge.x - arena.x) ^ 2 + (edge.z - arena.z) ^ 2) ^ 0.5
-    check(edge.state == REST and d <= arena.r - 9, "the thrown bomb stayed inside the edge")
+    check(edge.state == REST and edge.x < arena.x + floorEnd and open(edge.x, edge.y, edge.z),
+      "the bomb that was thrown at the end of the floor stayed on it")
   end
   if f == 190 then
     check(sf_blasts >= 1 and not P[0].alive, "the bomb at the start went off and put player 0 out")

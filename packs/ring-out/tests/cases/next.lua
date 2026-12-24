@@ -1,4 +1,4 @@
--- run: players=2 level=38 frames=640 options=0=1,2=1,5=0,7=1
+-- run: players=2 level=38 frames=640 options=3=0,0=1,2=1,5=0,7=1
 -- in: 0 190 215 0 0 4000
 -- With NEXT STAGE at NEXT, the players move to the next stage after the match's end, and a match starts there.
 function on_frame()

@@ -5,7 +5,7 @@ The course is a set of islands in a sea. Each hole is a row in HOLES below: a te
 with a cup, bunkers and ponds. From these rows the script works out a height and a kind of ground for every place.
 It writes, next to itself:
 
-  course.gltf   the ground, as one mesh with one picture (sand, rough, fairway and green side by side)
+  course0.gltf and on  the ground, in pieces, with one picture (sand, rough, fairway and green side by side)
   pin.gltf      the flag that stands in a cup
   mark.gltf     the marker that shows where a shot is aimed
   ring0.gltf to ring3.gltf  the ring of the ring challenge, facing four ways
@@ -36,6 +36,9 @@ BEACH = 45.0
 # The cup: a pit in the green.
 CUP_RADIUS = 13.0
 CUP_DEPTH = 16.0
+# A pond's bank rises from an oval POND_LOW times the pond's size to one POND_HIGH times it. Rough lines the pond up to
+# POND_EDGE times its size.
+POND_LOW, POND_HIGH, POND_EDGE = 0.9, 1.12, 1.25
 # The platforms' tags, by which the script finds them: the flag of hole k is PIN + k, and ring j of the course is
 # RING + j. The aim marker has MARK.
 PIN, MARK, RING = 100, 90, 150
@@ -176,7 +179,7 @@ def height(x, z):
         for b in h["bunkers"]:
             hgt -= 6.0 * smooth((1.15 - oval(x, z, b)) / 0.5)
         for p in h["ponds"]:
-            w = smooth((1.25 - oval(x, z, p)) / 0.45)
+            w = smooth((POND_HIGH - oval(x, z, p)) / (POND_HIGH - POND_LOW))
             hgt += w * (SHORE - 3.0 - hgt)
     e = edge(x, z)
     w = smooth(-e / BEACH)
@@ -191,6 +194,8 @@ def shade(x, z):
         green = max(green, clamp(0.5 - oval_edge(x, z, h["green"]) / CELL, 0.0, 1.0))
         t = max(abs(x - h["tee"][0]), abs(z - h["tee"][1])) - 30.0
         tee = max(tee, clamp(0.5 - t / CELL, 0.0, 1.0))
+        for p in h["ponds"]:
+            fair = min(fair, clamp(0.5 + oval_edge(x, z, p) / CELL - (POND_EDGE - 1.0) * min(p[2], p[3]) / CELL, 0.0, 1.0))
         for b in h["bunkers"]:
             sand = max(sand, clamp(0.5 - oval_edge(x, z, b) / CELL, 0.0, 1.0))
     u = U_ROUGH + 0.25 * max(fair, green, tee) + 0.25 * green
@@ -344,8 +349,26 @@ def cup_cells():
     return taken
 
 
-def course_mesh():
-    mesh = Mesh()
+# The level tool cuts a model with more triangles than this. The course's pieces stay under it.
+MOST_TRIANGLES = 1500
+
+
+def owner(x, z):
+    """Which piece of the ground a square belongs to: the hole that is nearest, and for a long hole the half."""
+    def way(h):
+        return min(spine_dist(h, x, z) - h["half"], oval_edge(x, z, h["green"]),
+                   math.hypot(x - h["tee"][0], z - h["tee"][1]) - 30.0)
+    k = min(range(len(HOLES)), key=lambda i: (way(HOLES[i]), i))
+    h = HOLES[k]
+    if len(h["line"]) < 4:
+        return k, 0
+    g, t = h["green"], h["tee"]
+    return k, int(math.hypot(x - g[0], z - g[1]) < math.hypot(x - t[0], z - t[1]))
+
+
+def course_meshes():
+    """The ground's pieces. The game draws a model's points at whole numbers from the middle of its box, cut toward
+    the middle. Two pieces meet without a crack only where their shared points and their middles are whole numbers."""
     xs = [p[0] for h in HOLES for p in [h["tee"]] + h["line"] + [h["green"][:2]]]
     zs = [p[1] for h in HOLES for p in [h["tee"]] + h["line"] + [h["green"][:2]]]
     pad = 260
@@ -353,33 +376,60 @@ def course_mesh():
     iz0, iz1 = int((min(zs) - pad) // CELL), int((max(zs) + pad) // CELL)
     taken = cup_cells()
     heights, shades, edges = {}, {}, {}
-
-    def corner(ix, iz):
-        key = (ix, iz)
-        if key not in heights:
+    for ix in range(ix0, ix1 + 1):
+        for iz in range(iz0, iz1 + 1):
             x, z = ix * CELL, iz * CELL
-            heights[key] = height(x, z)
-            shades[key] = shade(x, z)
-            edges[key] = edge(x, z)
-        return (ix * CELL, heights[key], iz * CELL), shades[key], edges[key]
-
+            heights[ix, iz], shades[ix, iz], edges[ix, iz] = height(x, z), shade(x, z), edge(x, z)
+    squares, pieces = {}, {}
     for ix in range(ix0, ix1):
         for iz in range(iz0, iz1):
-            if (ix, iz) in taken:
-                continue
-            pa, ua, ea = corner(ix, iz)
-            pb, ub, eb = corner(ix, iz + 1)
-            pc, uc, ec = corner(ix + 1, iz + 1)
-            pd, ud, ed = corner(ix + 1, iz)
             # A square wholly past the shore is sea.
-            if min(ea, eb, ec, ed) > 0.0:
+            if min(edges[ix, iz], edges[ix, iz + 1], edges[ix + 1, iz + 1], edges[ix + 1, iz]) <= 0.0:
+                h = taken.get((ix, iz))
+                piece = owner((ix + 0.5) * CELL, (iz + 0.5) * CELL) if h is None else owner(*HOLES[h]["cup"])
+                squares[ix, iz] = piece
+                for c in ((ix, iz), (ix, iz + 1), (ix + 1, iz + 1), (ix + 1, iz)):
+                    pieces.setdefault(c, set()).add(piece)
+    for c, near in pieces.items():
+        if len(near) > 1:
+            heights[c] = float(round(heights[c]))
+    for piece in sorted(set(squares.values())):
+        mine = sorted(c for c in pieces if piece in pieces[c])
+        top = max(heights[c] for c in mine)
+        # The lowest point of the piece's own, under the sea, sets the height of the box's middle.
+        low = min((c for c in mine if len(pieces[c]) == 1), key=lambda c: (heights[c], c))
+        bottom = min(heights[c] for c in mine)
+        heights[low] = 2.0 * math.floor((bottom + top) / 2.0) - top
+
+    def corner(ix, iz):
+        return (ix * CELL, heights[ix, iz], iz * CELL), shades[ix, iz]
+
+    meshes = {}
+    for ix in range(ix0, ix1):
+        for iz in range(iz0, iz1):
+            if (ix, iz) in taken or (ix, iz) not in squares:
                 continue
-            # v goes back and forth from row to row, so each corner has one v and the picture never wraps.
-            v0, v1 = (0.25, 0.75) if iz % 2 == 0 else (0.75, 0.25)
-            mesh.quad(0, pa, pb, pc, pd, (ua, v0), (ub, v1), (uc, v1), (ud, v0))
+            pa, ua = corner(ix, iz)
+            pb, ub = corner(ix, iz + 1)
+            pc, uc = corner(ix + 1, iz + 1)
+            pd, ud = corner(ix + 1, iz)
+            v0, v1 = stripe(iz), stripe(iz + 1)
+            meshes.setdefault(squares[ix, iz], Mesh()).quad(0, pa, pb, pc, pd, (ua, v0), (ub, v1), (uc, v1), (ud, v0))
     for h in HOLES:
-        cup_pit(mesh, h)
-    return mesh
+        cup_pit(meshes[owner(*h["cup"])], h)
+    for mesh in meshes.values():
+        assert len(mesh.pos) // 3 <= MOST_TRIANGLES
+        for a in range(3):
+            middle = (min(p[a] for p in mesh.pos) + max(p[a] for p in mesh.pos)) / 2
+            assert abs(middle - round(middle)) < 1e-6
+    return [meshes[k] for k in sorted(meshes)]
+
+
+def stripe(row):
+    """The picture's v at a place along z, in grid squares. It goes back and forth from row to row, so each corner
+    has one v and the picture never wraps."""
+    t = row % 2
+    return 0.25 + 0.5 * (t if t <= 1 else 2 - t)
 
 
 def cup_pit(mesh, h):
@@ -398,10 +448,14 @@ def cup_pit(mesh, h):
         y = height(x, z)
         inner.append((x, y, z))
         low.append((x, height(cx, cz) - CUP_DEPTH, z))
-    u = U_GREEN
+
+    def uv(p):
+        # A point has one place in the picture, the same for the squares beside the pit.
+        return shade(p[0], p[2]), stripe(p[2] / CELL)
+
     for i in range(8):
         j = (i + 1) % 8
-        mesh.quad(0, outer[i], outer[j], inner[j], inner[i], (u, 0.5), (u, 0.5), (u, 0.5), (u, 0.5))
+        mesh.quad(0, outer[i], outer[j], inner[j], inner[i], uv(outer[i]), uv(outer[j]), uv(inner[j]), uv(inner[i]))
         # The wall faces the pit's middle.
         mesh.quad(1, inner[i], inner[j], low[j], low[i], (0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0))
         mesh.tri(1, low[i], low[j], (cx, low[i][1], cz), (0.0, 0.0), (1.0, 0.0), (0.5, 1.0))
@@ -420,13 +474,17 @@ def box(mesh, material, lo, hi):
 
 
 def pin_mesh():
-    """A pole 70 units high with a flag at its top. Its foot is at the origin."""
+    """A pole 70 units high with a flag at its top. Its foot is at the origin. The game draws points at whole numbers
+    from the middle of the model's box, so every corner and the middle are whole numbers. The flag is thick at the pole,
+    and shows from its end too."""
     mesh = Mesh()
-    box(mesh, 0, (-0.8, -CUP_DEPTH, -0.8), (0.8, 70.0, 0.8))
+    box(mesh, 0, (-1.0, -CUP_DEPTH, -1.0), (1.0, 70.0, 1.0))
     t = ((0.0, 0.0), (1.0, 0.5), (0.0, 1.0))
-    a, b, c = (0.8, 70.0, 0.0), (0.8, 54.0, 0.0), (24.0, 62.0, 0.0)
-    mesh.tri(1, a, b, c, *t)
-    mesh.tri(1, a, c, b, t[0], t[2], t[1])
+    top, low, left, right, tip = ((1.0, 70.0, 0.0), (1.0, 52.0, 0.0), (1.0, 61.0, -5.0), (1.0, 61.0, 5.0),
+                                  (27.0, 61.0, 0.0))
+    for a, b in ((top, right), (right, low), (low, left), (left, top)):
+        mesh.tri(1, a, b, tip, *t)
+        mesh.tri(1, b, a, (1.0, 61.0, 0.0), *t)
     return mesh
 
 
@@ -502,8 +560,8 @@ def write_lua():
     mark = mark_mesh()
     off = [(min(p[a] for p in mark.pos) + max(p[a] for p in mark.pos)) / 2 for a in range(3)]
     lines = ["-- Made by course/make_course.py. Do not change these rows by hand.",
-             "local CELL, WATER, CUP_RADIUS, CUP_DEPTH = %s, %s, %s, %s" % (
-                 lua_number(CELL), lua_number(WATER), lua_number(CUP_RADIUS), lua_number(CUP_DEPTH)),
+             "local WATER, CUP_RADIUS, CUP_DEPTH, POND_EDGE = %s, %s, %s, %s" % (
+                 lua_number(WATER), lua_number(CUP_RADIUS), lua_number(CUP_DEPTH), lua_number(POND_EDGE)),
              "local MARK, MARK_OFF = %d, %s" % (MARK, lua_list(off)),
              "local HOLES = {"]
     ring = 0
@@ -530,8 +588,8 @@ def write_lua():
 
 def main():
     ground = [("ground", ground_picture()), ("cup", flat_picture((40, 34, 30)))]
-    n = write_gltf("course", course_mesh(), ground)
-    print("course.gltf: %d triangles" % n)
+    for k, mesh in enumerate(course_meshes()):
+        print("course%d.gltf: %d triangles" % (k, write_gltf("course%d" % k, mesh, ground)))
     write_gltf("pin", pin_mesh(), [("pole", flat_picture((236, 236, 224), dark=0)),
                                    ("flag", flat_picture((226, 40, 44), dark=0))])
     write_gltf("mark", mark_mesh(), [("mark", flat_picture((255, 226, 40), dark=0))])

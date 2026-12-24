@@ -5,16 +5,20 @@
     <PlatCheckpoint u16_0x17="0" theta="0.0"/>
     <PlatNoClip/>
   </Platform>
-  <LandActor object_id="0x7D28EB57" name="cours0" x="-290.000" y="6.800" z="-400.000"/>
-  <LandActor object_id="0x7E1F15E6" name="cours1" x="-290.000" y="8.300" z="170.000"/>
-  <LandActor object_id="0x58C618AC" name="cours2" x="-280.000" y="11.000" z="660.000"/>
-  <LandActor object_id="0x7870E884" name="cours3" x="-250.000" y="10.500" z="1330.000"/>
-  <LandActor object_id="0x71F71193" name="cours4" x="730.000" y="7.600" z="-130.000"/>
-  <LandActor object_id="0x72C0EF22" name="cours5" x="1560.000" y="9.700" z="30.000"/>
-  <LandActor object_id="0x7798ECF1" name="cours6" x="430.000" y="7.000" z="1130.000"/>
-  <LandActor object_id="0x74AF1240" name="cours7" x="1210.000" y="7.300" z="925.400"/>
-  <Platform object_id="0xBDFE3E24" name="pin">
-    <PlatSetInitialPos x="11.600" y="45.000" z="800.000"/>
+  <LandActor object_id="0xB860DE48" name="course0" x="10.000" y="8.000" z="410.000"/>
+  <LandActor object_id="0xF03C328D" name="course1" x="420.000" y="7.000" z="1060.000"/>
+  <LandActor object_id="0x9E823E36" name="course2" x="790.000" y="6.000" z="1000.000"/>
+  <LandActor object_id="0xD1D6AE53" name="course3" x="1110.000" y="7.000" z="570.000"/>
+  <LandActor object_id="0x1462E3F5" name="course4" x="1650.000" y="9.000" z="220.000"/>
+  <LandActor object_id="0x67901919" name="course5" x="1480.000" y="9.000" z="-200.000"/>
+  <LandActor object_id="0x70806F42" name="course6" x="850.000" y="6.000" z="-510.000"/>
+  <LandActor object_id="0x225F5401" name="course7" x="90.000" y="4.000" z="-560.000"/>
+  <LandActor object_id="0x0877E384" name="course8" x="-510.000" y="8.000" z="-220.000"/>
+  <LandActor object_id="0x0808B7A1" name="course9" x="-490.000" y="7.000" z="360.000"/>
+  <LandActor object_id="0x45DC6DC3" name="course10" x="-520.000" y="10.000" z="940.000"/>
+  <LandActor object_id="0xF137D1C6" name="course11" x="-10.000" y="6.000" z="1460.000"/>
+  <Platform object_id="0x6DED9FA2" name="pin">
+    <PlatSetInitialPos x="13.000" y="45.000" z="800.000"/>
     <PlatSetTag tag="100"/>
     <PlatNoClip/>
   </Platform>
@@ -26,8 +30,8 @@
     <PlatSetInitialPos x="10.000" y="72.936" z="560.000"/>
     <PlatSetTag tag="151"/>
   </Platform>
-  <Platform object_id="0xBDFE3E24" name="pin">
-    <PlatSetInitialPos x="431.600" y="49.000" z="1260.000"/>
+  <Platform object_id="0x6DED9FA2" name="pin">
+    <PlatSetInitialPos x="433.000" y="49.000" z="1260.000"/>
     <PlatSetTag tag="101"/>
     <PlatNoClip/>
   </Platform>
@@ -35,8 +39,8 @@
     <PlatSetInitialPos x="420.000" y="75.000" z="1080.000"/>
     <PlatSetTag tag="152"/>
   </Platform>
-  <Platform object_id="0xBDFE3E24" name="pin">
-    <PlatSetInitialPos x="1351.600" y="47.000" z="500.000"/>
+  <Platform object_id="0x6DED9FA2" name="pin">
+    <PlatSetInitialPos x="1353.000" y="47.000" z="500.000"/>
     <PlatSetTag tag="102"/>
     <PlatNoClip/>
   </Platform>
@@ -52,8 +56,8 @@
     <PlatSetInitialPos x="1180.000" y="73.324" z="505.000"/>
     <PlatSetTag tag="155"/>
   </Platform>
-  <Platform object_id="0xBDFE3E24" name="pin">
-    <PlatSetInitialPos x="1311.600" y="51.000" z="-320.000"/>
+  <Platform object_id="0x6DED9FA2" name="pin">
+    <PlatSetInitialPos x="1313.000" y="51.000" z="-320.000"/>
     <PlatSetTag tag="103"/>
     <PlatNoClip/>
   </Platform>
@@ -65,8 +69,8 @@
     <PlatSetInitialPos x="1480.000" y="84.758" z="-210.000"/>
     <PlatSetTag tag="157"/>
   </Platform>
-  <Platform object_id="0xBDFE3E24" name="pin">
-    <PlatSetInitialPos x="731.600" y="46.000" z="-560.000"/>
+  <Platform object_id="0x6DED9FA2" name="pin">
+    <PlatSetInitialPos x="733.000" y="46.000" z="-560.000"/>
     <PlatSetTag tag="104"/>
     <PlatNoClip/>
   </Platform>
@@ -74,8 +78,8 @@
     <PlatSetInitialPos x="880.000" y="88.000" z="-490.000"/>
     <PlatSetTag tag="158"/>
   </Platform>
-  <Platform object_id="0xBDFE3E24" name="pin">
-    <PlatSetInitialPos x="-248.400" y="44.000" z="-520.000"/>
+  <Platform object_id="0x6DED9FA2" name="pin">
+    <PlatSetInitialPos x="-247.000" y="44.000" z="-520.000"/>
     <PlatSetTag tag="105"/>
     <PlatNoClip/>
   </Platform>
@@ -87,8 +91,8 @@
     <PlatSetInitialPos x="-60.000" y="81.447" z="-575.000"/>
     <PlatSetTag tag="160"/>
   </Platform>
-  <Platform object_id="0xBDFE3E24" name="pin">
-    <PlatSetInitialPos x="-568.400" y="48.000" z="520.000"/>
+  <Platform object_id="0x6DED9FA2" name="pin">
+    <PlatSetInitialPos x="-567.000" y="48.000" z="520.000"/>
     <PlatSetTag tag="106"/>
     <PlatNoClip/>
   </Platform>
@@ -104,8 +108,8 @@
     <PlatSetInitialPos x="-500.000" y="77.694" z="300.000"/>
     <PlatSetTag tag="163"/>
   </Platform>
-  <Platform object_id="0xBDFE3E24" name="pin">
-    <PlatSetInitialPos x="-448.400" y="53.000" z="1080.000"/>
+  <Platform object_id="0x6DED9FA2" name="pin">
+    <PlatSetInitialPos x="-447.000" y="53.000" z="1080.000"/>
     <PlatSetTag tag="107"/>
     <PlatNoClip/>
   </Platform>
@@ -113,8 +117,8 @@
     <PlatSetInitialPos x="-540.000" y="97.841" z="930.000"/>
     <PlatSetTag tag="164"/>
   </Platform>
-  <Platform object_id="0xBDFE3E24" name="pin">
-    <PlatSetInitialPos x="311.600" y="47.000" z="1640.000"/>
+  <Platform object_id="0x6DED9FA2" name="pin">
+    <PlatSetInitialPos x="313.000" y="47.000" z="1640.000"/>
     <PlatSetTag tag="108"/>
     <PlatNoClip/>
   </Platform>

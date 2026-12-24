@@ -12,6 +12,7 @@
  *          that no one pulls, and a match that two players win.
  *   join   six players, two at the start: players who join during a round, and players who leave on their turn, as
  *          a whole team, as the giant, down to one player, and back up to two.
+ *   throws two players: a throw is as fast for a glove that did a cartwheel as for one that did not.
  *   many   eight players who press at random through 3000 frames.
  *   solo   one player through every minigame.
  *
@@ -453,6 +454,8 @@ static void match(Engine *e, const void *boot) {
         check(frames >= 0 && game == r && ok && num("tRound") == r, text);
         if (game == 9)
             check(num("tBig") == 1, "match: BIG GLOVE: the glove on the potion is big");
+        check(num("tOwn") == (game == 11 || game == 12 ? 4 : 0),
+              "match: in the result only TUG and LONG SHOT keep the players' own lines");
         if (r < 12 && until(PICK, 400) < 0)
             check(0, "match: the next round's pick starts");
     }
@@ -462,6 +465,7 @@ static void match(Engine *e, const void *boot) {
     snprintf(text, sizeof text, "match: the final after 12 rounds: %s, points %s, %d prizes given", info(), points(),
              total);
     check(r >= 0 && strcmp(info(), "WINNER P1") == 0, text);
+    check(num("tFront") == 1, "match: in the final, player 0 stands alone in the front row of the stage");
     r = until(PICK, 400);
     first();
     snprintf(text, sizeof text, "match: a new match starts by itself: round %d, points %s", num("tRound"), points());
@@ -475,24 +479,26 @@ static void match(Engine *e, const void *boot) {
 static void ties(Engine *e, const void *boot) {
     unsigned long romSize = 0;
     const uint8_t *rom = engine_rom(e, &romSize);
-    static const char *const what[7] = {
+    static const char *const what[8] = {
         "",
         "LAVA SKIP, no glove jumps: all are out in the same frame",
         "RING BASH, every glove leaves the ring in the same frame",
         "RING BASH, no glove moves: the time runs out",
         "LONG SHOT, players 0 and 1 press as often: both win",
         "TUG, no one pulls: the time runs out",
-        "LAVA SKIP, every glove jumps all 50 times: all win",
+        "LAVA SKIP, every glove jumps all 25 times: all win",
+        "RING BASH, player 2 leaves the ring, then players 0 and 1 in the same frame: they share the win",
     };
-    static const int want[7] = {0, 0, 0, 0, 3, 0, 7};
-    static const char *const line[7] = {"", "DRAW", "DRAW", "DRAW", "WINNER P1 P2", "DRAW", "WINNER P1 P2 P3"};
+    static const int want[8] = {0, 0, 0, 0, 3, 0, 7, 3};
+    static const char *const line[8] = {"",     "DRAW",         "DRAW",        "DRAW", "WINNER P1 P2",
+                                        "DRAW", "WINNER P1 P2 P3", "WINNER P1 P2"};
     char text[400];
     int r, p;
     if (!start(e, boot, 3, 7u, "tests/ties.lua"))
         return;
     drive = buttons;
     lastGame = lastRound = -1;
-    for (r = 1; r <= 6; r++) {
+    for (r = 1; r <= 7; r++) {
         int frames, win;
         for (p = 0; p < 3; p++) {
             skill[p] = r == 6 ? 99 : 0;
@@ -514,7 +520,7 @@ static void ties(Engine *e, const void *boot) {
     run(2);
     first();
     snprintf(text, sizeof text, "ties: two players win the match: %s, points %s", info(), points());
-    check(r >= 0 && strcmp(info(), "WINNER P1 P2") == 0 && strcmp(points(), "20,20,10,0,0,0,0,0") == 0, text);
+    check(r >= 0 && strcmp(info(), "WINNER P1 P2") == 0 && strcmp(points(), "30,30,10,0,0,0,0,0") == 0, text);
     clean("ties");
     stop(e, rom, romSize);
 }
@@ -710,6 +716,34 @@ static void many(Engine *e, const void *boot) {
     stop(e, rom, romSize);
 }
 
+/* ---- throws: a cartwheel raises the game's cap on a glove's speed, and a throw must not show it */
+
+static void one_cartwheel(void) {
+    if (num("tPhase") == PICK && num("tCart") == 0 && now % 20 < 2)
+        press[1] = Z;
+}
+
+static void throws(Engine *e, const void *boot) {
+    unsigned long romSize = 0;
+    const uint8_t *rom = engine_rom(e, &romSize);
+    char text[400];
+    double top[2];
+    int frames;
+    if (!start(e, boot, 2, 3u, "tests/throws.lua"))
+        return;
+    drive = one_cartwheel;
+    frames = until(PLAY, 2000);
+    run(60);
+    first();
+    top[0] = G64LuaGlobal("tTop0"), top[1] = G64LuaGlobal("tTop1");
+    snprintf(text, sizeof text,
+             "throws: only player 1 did a cartwheel (%d), and the same throw moves the gloves at %.1f and %.1f units a frame",
+             num("tCart"), top[0], top[1]);
+    check(frames >= 0 && num("tCart") == 2 && top[0] > 10 && fabs(top[0] - top[1]) < 2, text);
+    clean("throws");
+    stop(e, rom, romSize);
+}
+
 /* ---- solo: one player through every minigame */
 
 static void solo(Engine *e, const void *boot) {
@@ -779,6 +813,8 @@ int main(int argc, char **argv) {
         ties(e, boot);
     if (!only || !strcmp(only, "join"))
         joins(e, boot);
+    if (!only || !strcmp(only, "throws"))
+        throws(e, boot);
     if (!only || !strcmp(only, "many"))
         many(e, boot);
     if (!only || !strcmp(only, "solo"))

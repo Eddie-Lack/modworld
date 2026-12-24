@@ -188,10 +188,16 @@ static int both_in(int level) {
            G64Level() == level && G64LuaActive() && G64LuaStops() == 0;
 }
 
+/* The town is hub level 1 without a crystal, one level higher with each crystal, and level 7 once the tower is won. */
+static int in_town(void) {
+    int keep = (int)value("tKeep"), n = (keep & 1) + (keep >> 1 & 1) + (keep >> 2 & 1) + (keep >> 3 & 1);
+    return both_in(value("tEnd") == 2 ? 7 : 1 + n);
+}
+
 /* The test's lines. The script's locals are in reach: these lines are the end of the same file. */
 static const char extra[] =
     "\ntLoop, tKeep, tCycle, tPurse, tBank, tEnd, tFalls, tTime, tHalf, tGo, tWorn, tSlow = 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0\n"
-    "tMark, tProwler, tStalker, tTint = -1, -1, 0, 0\n"
+    "tMark, tProwler, tStalker, tTint, tFar, tHealth, tAway = -1, -1, 0, 0, -1, 3, 0\n"
     "local testFrame, testDone = on_frame, 0\n"
     "function on_frame()\n"
     "  local c = game.option(15, \"_TEST\", 0, 0, 1000000, 1)\n"
@@ -205,10 +211,25 @@ static const char extra[] =
     "    if c == 500 then on_checkpoint(0) end\n"
     "    if c == 600 and markGarib then game.place(0, markX, markY, markZ) end\n"
     "    if c == 700 and prowler then on_enemy_death(prowler, 0) end\n"
+    "    if c == 800 then local x, y, z = game.hunter_pos(0); safe[0] = nil; game.place(0, x, y, z) end\n"
+    "    if c == 810 then stalkerNext = 0 end\n"
+    "    if c == 900 then give(CYCLE, 0) end\n"
     "  end\n"
     "  testFrame()\n"
     "  tLoop, tKeep, tCycle, tPurse, tBank, tEnd, tFalls = val(LOOP), val(KEEP), val(CYCLE), val(PURSE), val(BANK), val(END), val(FALLS)\n"
-    "  tMark, tProwler, tStalker, tTint = markGarib or -1, prowler or -1, stalker and 1 or 0, tinted and 1 or 0\n"
+    "  tMark, tProwler, tStalker, tTint = markGarib or -1, prowler or -1, stalker and 1 or 0, tinted ~= 0 and 1 or 0\n"
+    "  if stalker and tFar < 0 then\n"
+    "    local x, _, z = game.hunter_pos(0)\n"
+    "    for p = 0, 1 do\n"
+    "      local a, _, c = game.pos(p)\n"
+    "      if x and a then\n"
+    "        local d = ((a - x) ^ 2 + (c - z) ^ 2) ^ 0.5\n"
+    "        tFar = tFar < 0 and d or math.min(tFar, d)\n"
+    "      end\n"
+    "    end\n"
+    "  end\n"
+    "  tHealth = game.health(0) or tHealth\n"
+    "  tAway = stalkerNext - game.frame()\n"
     "  tTime, tHalf, tGo, tWorn, tSlow = elapsed(), half_of(elapsed()), val(GO), val(WORN), val(SLOW)\n"
     "end\n";
 
@@ -260,10 +281,10 @@ int main(int argc, char **argv) {
     engine_set_rom(e, with, romSize + (size_t)n + strlen(extra));
     g64_instances_pack_script((unsigned)romSize, (unsigned)((size_t)n + strlen(extra)));
     memset(none, 0, sizeof none);
-    host = g64_ihost_new_with(e, boot, PLAYERS, 3u, none, 0, 4, host_send, NULL);
+    host = g64_ihost_new_with(e, boot, PLAYERS, 3u, none, 1, 4, host_send, NULL);
     for (p = 0; p < PLAYERS; p++) {
         ids[p] = p;
-        player[p] = g64_iclient_new_with(e, boot, PLAYERS, 3u, none, p, 0, 32, 4, player_send, &ids[p]);
+        player[p] = g64_iclient_new_with(e, boot, PLAYERS, 3u, none, p, 1, 32, 4, player_send, &ids[p]);
     }
     /* A day of 2 minutes. */
     g64_ihost_set_option(host, 0, 2);
@@ -271,7 +292,7 @@ int main(int argc, char **argv) {
     run(150);
     snprintf(text, sizeof text, "the town: the script runs, loop %.0f, time %.0f, the screen shows DAY 1", value("tLoop"),
              value("tTime"));
-    check(both_in(0) && value("tLoop") == 1 && value("tTime") > 50 && value("tTime") < 200 && on_screen("DAY 1"), text);
+    check(in_town() && value("tLoop") == 1 && value("tTime") > 50 && value("tTime") < 200 && on_screen("DAY 1"), text);
 
     tap(L_BUTTON);
     check(on_screen("DAWN") && on_screen("GO ATLANTIS") && !on_screen("TOWER"), "L opens the menu, and it stays open");
@@ -297,6 +318,7 @@ int main(int argc, char **argv) {
     b = value("tTime");
     snprintf(text, sizeof text, "GO ATLANTIS moves both players to Atlantis 1; the time goes on: %.0f then %.0f", a, b);
     check(both_in(10) && value("tGo") == 0 && b > a + 150 && b < a + 400, text);
+    check(value("tMark") < 0 && value("tStalker") == 0, "by day Atlantis 1 has no marked garib and no stalker");
     command(300);
 
     run(500);
@@ -307,7 +329,7 @@ int main(int argc, char **argv) {
 
     run(650);
     snprintf(text, sizeof text, "the lair's end gives the crystal and leads to the town: keep %.0f", value("tKeep"));
-    check(both_in(0) && value("tKeep") == 1 && value("tGo") == 0, text);
+    check(in_town() && value("tKeep") == 1 && value("tGo") == 0, text);
 
     menu(1, 1, 1);
     a = value("tTime");
@@ -333,6 +355,8 @@ int main(int argc, char **argv) {
     snprintf(text, sizeof text, "BANK: the bank %.0f, the purse %.0f, keep %.0f with the charm LUCK", value("tBank"),
              value("tPurse"), value("tKeep"));
     check(value("tBank") == 70 && value("tPurse") == 0 && value("tKeep") == 1 + 128, text);
+    snprintf(text, sizeof text, "the first charm is worn at once: %.0f", value("tWorn"));
+    check(value("tWorn") == 4, text);
 
     command(300);
     menu(0, 2, 0);
@@ -340,21 +364,41 @@ int main(int argc, char **argv) {
     snprintf(text, sizeof text,
              "DAWN, chosen twice: time %.0f, loop %.0f, cycle %.0f, the purse %.0f; kept: keep %.0f, the bank %.0f",
              value("tTime"), value("tLoop"), value("tCycle"), value("tPurse"), value("tKeep"), value("tBank"));
-    check(both_in(0) && value("tTime") < 120 && value("tLoop") == 2 && value("tCycle") == 0 && value("tPurse") == 0 &&
+    check(in_town() && value("tTime") < 120 && value("tLoop") == 2 && value("tCycle") == 0 && value("tPurse") == 0 &&
               value("tKeep") == 129 && value("tBank") == 70,
           text);
 
+    command(900);
+    tap(L_BUTTON);
+    check(on_screen("GO ATLANTIS*") && !on_screen("LAIR"), "a walked path whose crystal is held has no LAIR row");
+    tap(L_BUTTON);
     command(101);
     menu(6, 1, 0);
     run(150);
     snprintf(text, sizeof text, "Atlantis 1 on night 1: garib %.0f is blue (%.0f), the stalker is out (%.0f)",
              value("tMark"), value("tTint"), value("tStalker"));
     check(both_in(10) && value("tMark") >= 0 && value("tTint") == 1 && value("tStalker") == 1, text);
+    snprintf(text, sizeof text, "the stalker starts %.0f from the nearest player; player 0 has %.0f hearts", value("tFar"),
+             value("tHealth"));
+    check(value("tFar") >= 450 && value("tHealth") == 3, text);
+    tap(L_BUTTON);
+    command(800);
+    snprintf(text, sizeof text, "the stalker takes no heart from a player in the menu (%.0f left) and ends (%.0f)",
+             value("tHealth"), value("tStalker"));
+    check(on_screen("DAWN") && value("tHealth") == 3 && value("tStalker") == 0, text);
+    tap(L_BUTTON);
+    command(810);
+    check(value("tStalker") == 1, "the stalker is back");
+    command(800);
+    snprintf(text, sizeof text, "the stalker's touch takes one heart (%.0f left) and ends it (%.0f, back in %.0f frames)",
+             value("tHealth"), value("tStalker"), value("tAway"));
+    check(value("tHealth") == 2 && value("tStalker") == 0 && value("tAway") > 0, text);
     command(600);
-    snprintf(text, sizeof text, "the blue garib taken at night gives the charm SWIFT: keep %.0f", value("tKeep"));
-    check(value("tKeep") == 129 + 16, text);
+    snprintf(text, sizeof text, "the blue garib taken at night gives the charm SWIFT: keep %.0f; worn stays %.0f", value("tKeep"),
+             value("tWorn"));
+    check(value("tKeep") == 129 + 16 && value("tWorn") == 4, text);
     run(300);
-    check(both_in(0), "the path's end with the crystal held leads to the town");
+    check(in_town(), "the path's end with the crystal held leads to the town");
 
     command(102);
     menu(7, 1, 0);
@@ -367,7 +411,7 @@ int main(int argc, char **argv) {
     check(value("tKeep") == 129 + 16 + 32, text);
     menu(5, 1, 0);
     run(150);
-    check(both_in(0), "TOWN leads back from Carnival 1");
+    check(in_town(), "TOWN leads back from Carnival 1");
 
     command(103);
     menu(9, 1, 0);
@@ -380,7 +424,7 @@ int main(int argc, char **argv) {
     menu(6, 1, 1);
     run(20);
     snprintf(text, sizeof text, "LANTERN in the town gives the charm CALM: keep %.0f", value("tKeep"));
-    check(both_in(0) && value("tKeep") == 129 + 16 + 32 + 256, text);
+    check(in_town() && value("tKeep") == 129 + 16 + 32 + 256, text);
 
     command(104);
     menu(8, 1, 0);
@@ -391,7 +435,7 @@ int main(int argc, char **argv) {
     check(value("tKeep") == 433 + 64, text);
     menu(5, 1, 0);
     run(200);
-    check(both_in(0), "TOWN leads back to the town");
+    check(in_town(), "TOWN leads back to the town");
 
     command(215);
     command(105);
@@ -399,7 +443,10 @@ int main(int argc, char **argv) {
     tap(L_BUTTON);
     check(on_screen("GO ATLANTIS") && !on_screen("TOWER"), "no TOWER before the last hours");
     tap(L_BUTTON);
-    command(106);
+    menu(2, 1, 0);
+    run(10);
+    snprintf(text, sizeof text, "the last night's SKIP leads to the last hours: time %.0f", value("tTime"));
+    check((int)value("tTime") >= 3 * day - day / 4 && value("tTime") < 3 * day - day / 4 + 60, text);
     a = value("tFalls");
     menu(9, 1, 0);
     run(200);
@@ -410,17 +457,22 @@ int main(int argc, char **argv) {
     check(has_exit(WORLD_EXIT), "the tower holds its own exit, of the kind that the test's exit takes");
     run(450);
     snprintf(text, sizeof text, "the tower's end: end %.0f, falls %.0f, back in the town", value("tEnd"), value("tFalls"));
-    check(both_in(0) && value("tEnd") == 2 && value("tFalls") == a && on_screen("NEW DAY"), text);
+    check(in_town() && value("tEnd") == 2 && value("tFalls") == a && on_screen("NEW DAY"), text);
 
     menu(0, 2, 0);
-    run(60);
-    check(value("tEnd") == 0 && value("tLoop") == 3, "DAWN after the win starts a new loop");
+    run(200);
+    snprintf(text, sizeof text, "DAWN after the win starts a new loop without the crystals: keep %.0f", value("tKeep"));
+    check(in_town() && value("tEnd") == 0 && value("tLoop") == 3 && value("tKeep") == 496, text);
+    command(900);
+    tap(L_BUTTON);
+    check(on_screen("LAIR ATLANTIS") && !on_screen("GO ATLANTIS"), "by day a walked path's row leads to the lair");
+    tap(L_BUTTON);
     command(400);
     run(250);
     snprintf(text, sizeof text, "the three days run out: falls %.0f, loop %.0f, time %.0f, keep %.0f", value("tFalls"),
              value("tLoop"), value("tTime"), value("tKeep"));
-    check(both_in(0) && value("tFalls") == a + 1 && value("tLoop") == 4 && value("tTime") < 300 &&
-              value("tKeep") == 433 + 64 + 14,
+    check(in_town() && value("tFalls") == a + 1 && value("tLoop") == 4 && value("tTime") < 300 &&
+              value("tKeep") == 496,
           text);
 
     {

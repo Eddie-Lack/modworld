@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the round test against the game in game/ and plays the pack with the ROM in GLOVER_ROM: tests/run.sh.
 # With MinGW-w64 and Wine it also builds and runs the Windows program, and the two must print the same.
-# One test alone: ONLY=NAME tests/run.sh (stroke, match, skins, rings, water or clock).
+# One test alone: ONLY=NAME tests/run.sh (stroke, match, skins, rings, water, clock, again or putt).
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../../.." && pwd)
@@ -30,7 +30,8 @@ if command -v x86_64-w64-mingw32-gcc > /dev/null && { command -v wine64 > /dev/n
 fi
 failed=0
 # Each test: its name, its players and its frames.
-for row in "stroke 2 5600" "match 2 5600" "skins 3 7600" "rings 1 1400" "water 1 1600" "clock 1 1900"; do
+for row in "stroke 2 5600" "match 2 5600" "skins 3 7600" "rings 1 1400" "water 1 1600" "clock 2 2600" \
+    "again 1 2400" "putt 1 1400"; do
     set -- $row
     [ -z "$ONLY" ] || [ "$ONLY" = "$1" ] || continue
     pack=$out/$1

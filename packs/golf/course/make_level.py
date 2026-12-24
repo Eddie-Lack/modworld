@@ -36,7 +36,11 @@ def main():
             '    <PlatCheckpoint u16_0x17="0" theta="0.0"/>',
             '    <PlatNoClip/>',
             '  </Platform>']
-    for p in models["course"]:
+    ground = sorted((name for name in models if name.startswith("course")), key=lambda name: int(name[6:]))
+    for name in ground:
+        # A piece that the level tool cut has a crack where it was cut.
+        assert len(models[name]) == 1
+        p = models[name][0]
         o = p["offset"]
         out.append('  <LandActor object_id="%s" name="%s" x="%.3f" y="%.3f" z="%.3f"/>' % (
             p["id"], p["name"], o[0], o[1], o[2]))

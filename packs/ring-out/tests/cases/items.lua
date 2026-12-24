@@ -18,12 +18,12 @@ function on_frame()
     check("an item is one of the game's pick-ups", kind == it.kind and there)
   end
   if st.marks and t == 300 then
-    check("the ring has 20 marks", S.marks == 20)
+    check("the ring has its marks", S.marks == st.marks)
     game.place(1, st.cx, st.floor + 13, st.cz + st.ring - 3)
   end
   if st.marks and t == 330 then
     local x, y, z, kind, there = game.pickup(0)
-    check("a mark cannot be taken", kind == MARK and there and game.pickup_count() >= 20)
+    check("a mark cannot be taken", kind == MARK and there and game.pickup_count() >= st.marks)
     put(b, st.cx, st.cz - 100, 0)
   end
   -- The test makes an item of each of the mod's own kinds, and player 0 touches it.
