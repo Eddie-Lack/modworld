@@ -924,6 +924,54 @@ function on_death(p)
   end
 end
 
+-- The computer's players (the Debug menu's Bots). A cursed bot walks to the nearest glove of the other side and
+-- slaps it. Another bot slaps back at the glove that harmed it last, walks to a body and searches it, or wanders.
+-- A bot with charms opens its pouch and takes the item there. A bot that is out watches the next glove.
+local function bot_frame()
+  local f = game.frame()
+  for p = 0, 15 do
+    if here[p] and game.bot(p) and phase == "play" and role[p] then
+      local tap = (f + p) % 4 == 0
+      if not alive[p] then
+        game.press(p, (f + p * 7) % 100 == 0 and A_BUTTON or 0)
+      elseif pouch[p] then
+        local step = (f + p) % 12
+        game.press(p, step == 0 and A_BUTTON or step == 6 and L_BUTTON or 0)
+      elseif not game.dying(p) then
+        local v, d
+        if role[p] == "cursed" then
+          v, d = nearest(p, nil, true)
+        else
+          local hit = lastHit[p]
+          if hit and hit[1] and alive[hit[1]] and f - hit[2] < 200 then v, d = hit[1], apart(p, hit[1]) end
+        end
+        local b
+        if not v then
+          for q = 0, 15 do
+            if q ~= p and body[q] == 3 and here[q] and not (seen[p] and seen[p][q]) then
+              local bd = apart(p, q)
+              if bd and (not d or bd < d) then b, d = q, bd end
+            end
+          end
+        end
+        local to = v or b
+        if to and d then
+          local x, _, z = game.pos(to)
+          local buttons = 0
+          if tap and v and d <= SLAP_REACH - 5 then
+            buttons = B_BUTTON
+          elseif tap and b and d <= BODY_REACH - 5 then
+            buttons = L_BUTTON
+          end
+          game.walk(p, x, z, buttons)
+        elseif POUCH[role[p]] and charms[p] > 0 and (f + p * 37) % 300 == 0 then
+          game.press(p, L_BUTTON)
+        end
+      end
+    end
+  end
+end
+
 function on_action(p, name)
   if phase ~= "play" or not alive[p] or pouch[p] then return end
   local f = game.frame()
@@ -959,6 +1007,7 @@ function on_frame()
   for p = 0, 15 do
     if here[p] then buttons(p) end
   end
+  bot_frame()
   local t = f - phaseFrom
   if phase == "ready" then
     if t >= ready_frames() then
