@@ -9,7 +9,7 @@ folder that the game reads from its `packs` folder. The game's own code lives in
 | `packs/` | The mods, one folder each |
 | `template/` | A pack to copy for a new mod |
 | `GAME` | The game's version and commit that the mods are made for |
-| `tools/` | `game.sh` fetches and builds the game, `check.sh` checks every pack, `run.sh` hosts a game with one pack |
+| `tools/` | `game.sh` fetches and builds the game, `check.sh` checks every pack, `run.sh` hosts a game with one pack, `bots.sh` plays packs with bots |
 | `game/` | The game's checkout, made by `tools/game.sh`. It is not committed |
 
 ## Rules
@@ -72,6 +72,7 @@ also apply to subagents. Instructions to a subagent must not conflict with them,
 ```sh
 sh tools/check.sh                 # every pack reads as the game reads it; with GLOVER_ROM, also against the ROM
 sh tools/run.sh packs/NAME        # host a game alone with one pack, in the window (needs GLOVER_ROM)
+sh tools/bots.sh NAME             # bots play one pack, or every pack without a name (needs GLOVER_ROM)
 sh tools/game.sh client headless  # build the game's window program and the game without a window
 ```
 
