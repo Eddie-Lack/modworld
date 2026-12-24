@@ -352,7 +352,7 @@ int main(int argc, char **argv) {
     snprintf(text, sizeof text, "a slap: the true glove has %d points and %d of the game's 3; no trust is at stake (%d)",
              num("tSlapPoints"), num("tSlapHealth"), num("tSlapLost"));
     check(ok && num("tSlapPoints") == 80 && num("tSlapHealth") == 3 && num("tSlapLost") == 0, text);
-    check(num("tPouch") == 1 && all_show(c, "POUCH: VENOM  COST 2  HAVE 2"), "L opens the pouch at VENOM");
+    check(num("tPouch") == 1 && all_show(c, "VENOM  COST 2  HAVE 2"), "L opens the pouch at VENOM");
 
     ok = run_to_mark(3, 300);
     snprintf(text, sizeof text,
@@ -425,14 +425,16 @@ int main(int argc, char **argv) {
           text);
     snprintf(text, sizeof text,
              "the cursed glove gets %d charm for the seer; with no true glove and no seer left the cursed win (%d); "
-             "every trust is %d",
-             num("tSeerCharm"), num("tWinner1"), num("tTrustMin"));
-    check(num("tSeerCharm") == 1 && num("tWinner1") == 1 && num("tTrustMin") == 100, text);
+             "every trust is %d; a glove put out brings a cursed glove from 50 to %d points",
+             num("tSeerCharm"), num("tWinner1"), num("tTrustMin"), num("tKillPoints"));
+    check(num("tSeerCharm") == 1 && num("tWinner1") == 1 && num("tTrustMin") == 100 && num("tKillPoints") == 90, text);
     snprintf(text, sizeof text, "CURSED {%d}", c);
     ok = all_large(t4, "CURSED GLOVES WIN") && board_has(text);
     snprintf(text, sizeof text, "SEER {%d}", s);
+    ok &= board_has(text);
+    snprintf(text, sizeof text, "{%d}  SLAP  {%d}", c, t4);
     check(ok && board_has(text) && all_show(t4, "TRUE  TRUST 100"),
-          "each screen names the winners, and the board every role");
+          "each screen names the winners, and the board every role and the last gloves out");
 
     /* ---- Round 2 */
     ok = run_to_mark(8, 2500);
@@ -462,6 +464,8 @@ int main(int argc, char **argv) {
     check(ok && num("tPlayFrames") == 500 && num("tWinner2") == 2 && num("tTrustA") == 95 && num("tTrustV") == 100 &&
               num("tSession") == 5 && same("tSession"),
           text);
+    check(num("tVanishOn") == 1 && num("tVanishOff") == 1,
+          "VANISH makes the glove look like an object, and it has its own look back after that");
     if (!ok)
         return 1;
     c = num("tC"), s = num("tS");

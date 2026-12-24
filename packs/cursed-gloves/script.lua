@@ -16,6 +16,9 @@
 --
 -- The cursed and the seer carry charms, and spend them in the pouch (L away from a body). The cursed get a charm
 -- for every second true glove that goes out, and one for the seer. The seer gets one for each cursed glove out.
+-- A cursed glove also gets KILL_POINTS back for each glove of the other side that it puts out.
+--
+-- VANISH makes a cursed glove look like an object of the level, without a name tag. A slap ends it.
 --
 -- The cursed win when no true glove and no seer is left. The others win when no cursed glove is left, or when the
 -- time runs out. After the round the board names every role, and the next round starts.
@@ -40,6 +43,12 @@ local SLAP_HARM = 20
 local SLAP_WAIT = 20              -- frames between two slaps that count
 local SLAP_CLOSE = 18             -- a glove this near is hit on any side of the slapper
 local TURN_SPEED = 1.5            -- a glove that moves this far in a frame faces the way it moves
+local KILL_POINTS = 40            -- the points a cursed glove gets back for a glove it puts out
+local BOT_SIGHT = 150             -- a bot this near sees who puts a glove out
+local BOT_HUNT = 200              -- frames it then goes for that glove
+local BOT_TRACE = 160             -- frames a seer bot follows its trace
+local BOT_FLEE = 100              -- frames a cursed bot walks away after it put a glove out
+local HIT_FRAMES = 14             -- how long a hit's number shows
 local SLAM_REACH = 75
 local SLAM_HARM = 40
 local SLAM_FRAMES = 60            -- a slam must land within this time
@@ -149,6 +158,10 @@ local venom = {}          -- true while the next slap puts its glove out
 local armor = {}
 local radar = {}          -- true for a player with the radar
 local radarShown = {}     -- the meters the radar showed last
+local vanished = {}       -- the frame a glove's VANISH ends
+local closing = {}        -- true for a player who closed the pouch and still holds the button
+local outList = {}        -- the gloves that went out, in order
+local hits = {}           -- a number on a player's screen: {the text, the color, the last frame}
 local trace = {}          -- {the glove a seer's trace follows, its last frame, the meters shown last}
 local pouch = {}          -- the item a player looks at in the open pouch
 local watched = {}        -- the player an out player watches
@@ -165,7 +178,7 @@ local slamUntil = {}      -- the frame until which a player's slam may land
 local ballUntil = {}      -- the frame until which a player's ball can hit
 local ballWas = {}        -- each ball's place in the frame before
 local safe, safeOld = {}, {}  -- each glove's last two places on the ground
-local lastHit = {}        -- {the player who harmed this glove last, the frame, how}
+local lastHit = {}        -- {the player who harmed this glove last, the frame, how, that player's hits in a row}
 local hazard = {}         -- points the level's own hurts took since the last frame (set in the hook)
 local trust = {}          -- each player's trust, 0 to 100
 local trustLost = {}      -- trust lost in this round
@@ -174,9 +187,12 @@ local hexes = {}          -- {x, y, z, the frame it bursts, the player who laid 
 local wells = {}          -- {x, y, z, the points left}
 local cards = {}          -- the result of a player's search: {the lines, the color, the last frame}
 local banners = {}        -- a text in large letters: {the text, the color, the last frame}
-local botGoal = {}        -- the glove a bot goes for
-local botItem = {}        -- the item a bot opened its pouch for
-local botAt = {}          -- {a bot's place, the frame it last moved away from there}
+-- What the bots have in mind: goal, the glove a bot goes for. item, what it opened its pouch for. flee, the frame until
+-- which it walks away from the glove near it. way, its way round something: {the way x, z, its last frame, how many in
+-- a row}. at, {its place, the frame it last moved away from there}. since, the last frame it had no goal or hit it.
+-- rest, the frame until which it goes for nothing. foe, the glove that it saw put another out: {the glove, the last
+-- frame it goes for it}.
+local mind = {goal = {}, item = {}, flee = {}, way = {}, at = {}, since = {}, rest = {}, foe = {}}
 local hudDirty = false
 local boardDirty = true
 local waitShown = -1000
@@ -261,6 +277,36 @@ local function show_health(p)
   game.set_health(p, math.max(1, math.min(3, (points[p] + 33) // 34)))
 end
 
+-- A sound for one player, or for everyone with -1, and a burst at a glove. Older games don't have these calls.
+local function sound(p, kind)
+  if game.sound then game.sound(p, kind) end
+end
+
+local function burst(p, kind)
+  local x, y, z = game.pos(p)
+  if x and game.effect then game.effect(kind, x, y + 10, z) end
+end
+
+-- A number on player p's screen for a moment.
+local function hit_text(p, text, color)
+  hits[p] = {text, color, game.frame() + HIT_FRAMES}
+  hudDirty = true
+end
+
+-- VANISH: the glove looks like an object of the level and has no name tag. An older game can only hide every tag.
+local function vanish(p, frames)
+  if frames and not vanished[p] and not game.disguise(p, 0) then return false end
+  if not frames and vanished[p] then game.disguise(p) end
+  if game.hide_name and (frames or vanished[p]) then game.hide_name(p, frames ~= nil) end
+  vanished[p] = frames and game.frame() + frames or nil
+  if not game.hide_name then
+    local any = false
+    for q = 0, 15 do any = any or vanished[q] ~= nil end
+    game.hide_names(any)
+  end
+  return true
+end
+
 local function legend_show(p, on)
   if (legendOn[p] or false) ~= on then
     legendOn[p] = on or nil
@@ -275,10 +321,10 @@ local function release(p)
   game.clone(p)
   copied[p] = nil
   game.freeze(p, false)
-  game.spell(p, "vanish", 0)
+  vanish(p)
   game.spell(p, "frog", 0)
   legend_show(p, false)
-  pouch[p] = nil
+  pouch[p], closing[p] = nil, nil
   watched[p] = nil
   nextViewAt[p] = nil
 end
@@ -355,7 +401,8 @@ local function board()
     game.board(2, "")
     for i = 3, 8 do game.board(i, "") end
   elseif phase == "play" then
-    game.board(1, "ROUND " .. round .. "   " .. clock(math.max(0, round_frames() + extraTold - (f - phaseFrom))))
+    -- The clock comes first: a wide row at the top of the screen covers the end of this line.
+    game.board(1, clock(math.max(0, round_frames() + extraTold - (f - phaseFrom))) .. "   ROUND " .. round)
     game.board(2, (seer and here[seer] and ("SEER {" .. seer .. "}   ") or "") .. out .. "/" .. n .. " FOUND")
     -- The newest bodies found.
     local first = math.max(0, #foundList - BOARD_BODIES)
@@ -385,30 +432,47 @@ local function board()
       game.board(line, "SEER {" .. seer .. "}")
       line = line + 1
     end
+    -- The last gloves out: who did it, how, and the glove.
+    for i = math.max(1, #outList - math.min(BOARD_BODIES, 8 - line) + 1), #outList do
+      local v = outList[i]
+      game.board(line, (doer[v] and "{" .. doer[v] .. "}  " or "") .. cause[v] .. "  {" .. v .. "}")
+      line = line + 1
+    end
     for i = line, 8 do game.board(i, "") end
   else
     for i = 1, 8 do game.board(i, "") end
   end
 end
 
--- The large texts, a near hex's count and the search results. They are few: the screens hold 32 items together. They
--- sit below the rows of game.show and the board's first four lines.
+-- The large texts, a near hex's count, a hit's number and the search results. They sit below the rows of game.show and
+-- the board's first four lines, and after the round below the whole board. An older game holds 32 items for all
+-- screens together, and this one 96.
 local function hud()
   hudDirty = false
   game.hud_clear()
+  local left = game.effect and 96 or 32
+  local function text(...)
+    if left > 0 then left = left - 1; game.hud_text(...) end
+  end
   for p = 0, 15 do
-    local b = banners[p]
+    local b, h = banners[p], hits[p]
     if b and here[p] then
-      game.hud_text(p, 160, 122, b[1], b[2], 2)
+      text(p, 160, phase == "end" and 170 or 122, b[1], b[2], 2)
     elseif hexShown[p] and here[p] then
-      game.hud_text(p, 160, 122, "HEX " .. hexShown[p], COLOR.cursed, 2)
+      text(p, 160, 122, "HEX " .. hexShown[p], COLOR.cursed, 2)
+    end
+    if h and here[p] then
+      if left > 1 then left = left - 1; game.hud_box(p, 160, 98, 54, 22, h[2], 220) end
+      text(p, 160, 102, h[1], 0xFFFFFF, 2)
     end
   end
   for p = 0, 15 do
     local c = cards[p]
-    if c and here[p] then
+    if c and here[p] and left > #c[1] then
+      left = left - 1
+      game.hud_box(p, 160, 188, 132, 10 + 12 * #c[1], 0x000000, 230)
       for i = 1, #c[1] do
-        game.hud_text(p, 160, 138 + 12 * i, c[1][i], c[2], 1)
+        text(p, 160, 186 - 6 * #c[1] + 12 * i, c[1][i], i == 1 and c[2] or 0xFFFFFF, 1)
       end
     end
   end
@@ -430,10 +494,18 @@ local function harm(v, amount, by, how)
     if side(by) == side(v) then
       trustLost[by] = (trustLost[by] or 0) + amount
     end
-    lastHit[v] = {by, game.frame(), how}
+    local h = lastHit[v]
+    local row = h and h[1] == by and game.frame() - h[2] < 200 and h[4] + 1 or 1
+    lastHit[v] = {by, game.frame(), how, row}
   end
   if amount <= 0 then return end
   points[v] = points[v] - amount
+  hit_text(v, "-" .. amount, 0xC00000)
+  sound(v, "bad")
+  if by and by ~= v then
+    if points[v] > 0 then burst(v, "burst") end
+    sound(by, "tick")
+  end
   if points[v] <= 0 then
     put_out(v, by, how)
   else
@@ -476,13 +548,25 @@ put_out = function(v, by, how)
   doer[v] = by ~= v and by or nil
   venom[v] = nil
   trace[v] = nil
-  if pouch[v] then
-    pouch[v] = nil
+  outList[#outList + 1] = v
+  if pouch[v] or closing[v] then
+    pouch[v], closing[v] = nil, nil
     game.freeze(v, false)
   end
-  game.spell(v, "vanish", 0)
+  vanish(v)
   game.spell(v, "frog", 0)
   game.set_out(v, true)
+  burst(v, "stars")
+  if by and alive[by] and role[by] == "cursed" and side(v) == 2 then
+    local more = math.min(KILL_POINTS, POINTS - points[by])
+    if more > 0 then
+      points[by] = points[by] + more
+      show_health(by)
+      hit_text(by, "+" .. more, 0x008030)
+    end
+    sound(by, "good")
+    mind.flee[by] = f + BOT_FLEE
+  end
   extraOf[v] = math.max(0, math.min(out_frames(), round_frames() // 2 - extra))
   extra = extra + extraOf[v]
   if by and by ~= v and side(by) == side(v) then
@@ -497,6 +581,13 @@ put_out = function(v, by, how)
     for q = 0, 15 do
       if alive[q] and role[q] == "cursed" and (truesOut % 2 == 0 or (role[v] == "seer" and q == by)) then
         charms[q] = charms[q] + 1
+      end
+    end
+  end
+  if by and by ~= v and role[v] ~= "cursed" then
+    for q = 0, 15 do
+      if q ~= by and alive[q] and side(q) == 2 and (apart(q, v) or 1000) < BOT_SIGHT then
+        mind.foe[q] = {by, f + BOT_HUNT}
       end
     end
   end
@@ -532,6 +623,7 @@ local function slap(p)
   local x, y, z = game.pos(p)
   if not x then return end
   slapAt[p] = f
+  if vanished[p] then vanish(p) end
   local v, best
   for q = 0, 15 do
     if q ~= p and alive[q] and not game.dying(q) then
@@ -548,7 +640,9 @@ local function slap(p)
   knock(v, x, z, 12)
   if venom[p] and not safe_time() then
     venom[p] = nil
-    lastHit[v] = {p, f, "VENOM"}
+    lastHit[v] = {p, f, "VENOM", 1}
+    hit_text(v, "VENOM", 0xC00000)
+    sound(v, "bad")
     put_out(v, p, "VENOM")
   else
     harm(v, SLAP_HARM, p, "SLAP")
@@ -611,6 +705,7 @@ local function search(p, b)
   if not found[b] then
     found[b] = true
     foundList[#foundList + 1] = b
+    sound(-1, "checkpoint")
     extraTold = extraTold + (extraOf[b] or 0)
     boardDirty = true
   end
@@ -620,6 +715,7 @@ local function search(p, b)
     if d and alive[d] and f - outAt[b] <= TRACE_FRESH then
       trace[p] = {d, f + TRACE_FRAMES, meters(apart(p, d) or 0)}
       lines[3] = "TRACE SET"
+      if role[b] ~= "cursed" then mind.foe[p] = {d, f + BOT_TRACE} end
     else
       lines[3] = "NO TRACE"
     end
@@ -639,7 +735,7 @@ local function take(p, name)
   elseif name == "HEX" then
     hexes[#hexes + 1] = {x, y, z, f + HEX_FUSE, p}
   elseif name == "VANISH" then
-    return game.spell(p, "vanish", VANISH_FRAMES)
+    return not vanished[p] and vanish(p, VANISH_FRAMES)
   elseif name == "FROG" then
     local v = nearest(p, FROG_REACH)
     return v ~= nil and game.spell(v, "frog", FROG_FRAMES)
@@ -680,6 +776,11 @@ local function buttons(p)
   local z = b & Z_BUTTON ~= 0 and rest and not game.has_ball(p) and (zHeld[p] or 0) + 1 or 0
   zHeld[p] = z
   if z == Z_HOLD then pressed = pressed | L_BUTTON end
+  -- The press that closes the pouch doesn't reach the game: there it would slap, or open a tip's text.
+  if closing[p] and b & (B_BUTTON | L_BUTTON) == 0 then
+    closing[p] = nil
+    game.freeze(p, false)
+  end
   if phase ~= "play" or not role[p] then return end
   if not alive[p] then
     if pressed & A_BUTTON ~= 0 and body[p] == 3 then watch_next(p) end
@@ -688,8 +789,7 @@ local function buttons(p)
   local items = POUCH[role[p]]
   if pouch[p] then
     if pressed & (L_BUTTON | B_BUTTON) ~= 0 then
-      pouch[p] = nil
-      game.freeze(p, false)
+      pouch[p], closing[p] = nil, true
     elseif pressed & (R_BUTTON | NEXT_BUTTON) ~= 0 then
       pouch[p] = pouch[p] % #items + 1
     elseif pressed & PREV_BUTTON ~= 0 then
@@ -698,6 +798,7 @@ local function buttons(p)
       local item = items[pouch[p]]
       if charms[p] >= item[2] and take(p, item[1]) then
         charms[p] = charms[p] - item[2]
+        sound(p, "pickup")
       end
     end
   elseif pressed & B_BUTTON ~= 0 and not game.has_ball(p) and not game.dying(p) then
@@ -708,7 +809,7 @@ local function buttons(p)
     if b then
       search(p, b)
     elseif items then
-      pouch[p] = 1
+      pouch[p], closing[p] = 1, nil
       game.freeze(p, true)
     end
   end
@@ -721,6 +822,7 @@ local function things()
   for i = 1, #hexes do
     local h = hexes[i]
     if f >= h[4] then
+      if game.effect then game.effect("explosion", h[1], h[2] + 10, h[3]) end
       for v = 0, 15 do
         if alive[v] and not game.dying(v) then
           local x, y, z = game.pos(v)
@@ -733,9 +835,18 @@ local function things()
       end
     else
       kept[#kept + 1] = h
+      -- The gloves near a hex see where it is once its count shows.
+      if game.effect and h[4] - f <= HEX_WARN and (h[4] - f) % 20 == 0 then
+        game.effect("flash", h[1], h[2] + 10, h[3])
+      end
     end
   end
   hexes = kept
+  for i = 1, #wells do
+    if game.effect and (f + i * 7) % 30 == 0 then
+      game.effect("sparkles", wells[i][1], wells[i][2] + 10, wells[i][3])
+    end
+  end
   if f % WELL_EVERY == 0 then
     kept = {}
     for i = 1, #wells do
@@ -815,7 +926,7 @@ local function status(p)
   local more
   if pouch[p] then
     local item = POUCH[role[p]][pouch[p]]
-    more = "POUCH: " .. item[1] .. "  COST " .. item[2] .. "  HAVE " .. charms[p]
+    more = item[1] .. "  COST " .. item[2] .. "  HAVE " .. charms[p]
   else
     more = ""
     local function add(text)
@@ -824,7 +935,11 @@ local function status(p)
     if safe_time() then add("SAFE " .. (SAFE_FRAMES - f + phaseFrom + 19) // 20) end
     local well = well_left(p)
     if well then add("WELL " .. well) end
-    if POUCH[role[p]] then add("CHARMS " .. charms[p]) end
+    if vanished[p] then
+      add("VANISH " .. (vanished[p] - f + 19) // 20)
+    elseif POUCH[role[p]] then
+      add("CHARMS " .. charms[p])
+    end
     if venom[p] then add("VENOM") end
     if armor[p] then add("ARMOR") end
     if radar[p] and radarShown[p] then add("RADAR " .. radarShown[p] .. "M") end
@@ -838,8 +953,9 @@ local function clear_round()
   foundList, charms, venom, armor, radar, radarShown, trace = {}, {}, {}, {}, {}, {}, {}
   slapAt, slamUntil, ballUntil, lastHit, hazard, trustLost, percent = {}, {}, {}, {}, {}, {}, {}
   facing, stoodAt = {}, {}
+  outList, hits = {}, {}
   extraOf, extraTold, hexShown, nextViewAt, copied = {}, 0, {}, {}, {}
-  botGoal, botItem, botAt = {}, {}, {}
+  mind = {goal = {}, item = {}, flee = {}, way = {}, at = {}, since = {}, rest = {}, foe = {}}
   hexes, wells, cards, banners = {}, {}, {}, {}
   seer, winner, truesOut, extra = nil, nil, 0, 0
   hudDirty, boardDirty = true, true
@@ -901,6 +1017,7 @@ local function start_play()
     show_health(p)
     banner(p, ROLE_NAME[role[p]] .. " GLOVE", COLOR[role[p]])
   end
+  sound(-1, "start")
   phase = "play"
   phaseFrom = game.frame()
   boardDirty = true
@@ -914,10 +1031,12 @@ local function end_round(who)
   hexes, wells, cards, hexShown = {}, {}, {}, {}
   for p = 0, 15 do
     if here[p] then
-      if pouch[p] then
-        pouch[p] = nil
+      if pouch[p] or closing[p] then
+        pouch[p], closing[p] = nil, nil
         game.freeze(p, false)
       end
+      vanish(p)
+      if role[p] then sound(p, (role[p] == "cursed") == (who == "cursed") and "life" or "boom") end
       if role[p] then
         local lost = ((trustLost[p] or 0) + TRUST_PER_HARM - 1) // TRUST_PER_HARM
         local t = trust[p] - lost + TRUST_ROUND + (lost == 0 and TRUST_CLEAN or 0)
@@ -948,6 +1067,8 @@ function on_start()
   for k = 0, (game.enemy_count() or 0) - 1 do
     game.remove_enemy(k)
   end
+  -- Mr Tip's box would cover a fight. An older game keeps it.
+  if game.tips then game.tips(false) end
 end
 
 function on_join(p)
@@ -970,6 +1091,7 @@ function on_leave(p)
   body[p] = nil
   cards[p] = nil
   banners[p] = nil
+  hits[p] = nil
   trust[p] = nil
   if seer == p then seer = nil end
   for q = 0, 15 do
@@ -1000,16 +1122,24 @@ function on_death(p)
 end
 
 -- The computer's players (the Debug menu's Bots). A cursed bot goes for a glove of the other side that has no other
--- such glove near it, and for any glove when the round is BOT_PATIENCE old. Another bot goes for the glove that harmed
--- it badly, or walks to a body and searches it. A bot without a goal wanders. A bot with charms opens its pouch for one
+-- such glove near it, and for any glove when the round is BOT_PATIENCE old. Another bot goes for the glove that hit it
+-- twice in a row, that it saw put a glove out, or that its trace follows, or walks to a body and searches it. A bot
+-- without a goal wanders, and keeps its buttons still near other gloves and edges. A bot walks away from a hex that it
+-- laid or sees the count of, and a cursed bot from a glove that it put out. A bot with charms opens its pouch for one
 -- item when no glove is near. A bot that is out watches the next glove.
-local bot_frame
-do
+-- Their code sits in a function of its own: Lua allows 200 local names in one.
+local bot_frame = (function()
 local BOT_PATIENCE = 75 * 20
 local BOT_ALONE = 220             -- a glove with no other glove this near is alone
-local BOT_ANGRY = 60              -- a bot that is not cursed fights back once it has this many points or fewer
+local BOT_ANGRY = 2               -- a bot that is not cursed fights back after this many hits in a row
+local BOT_CALM = 80               -- a fight is over when the last hit is this old
+local BOT_POLITE = 110            -- a bot without a goal presses no button with a glove this near
+local BOT_CHASE = 300             -- frames a bot goes for gloves and bodies that it doesn't reach
+local BOT_REST = 160              -- frames it then wanders
+local BOT_DROP = 120              -- ground this far below a bot is an edge
+local BOT_HEX = 150               -- a bot keeps this far from a hex
 local BOT_CLEAR = 160             -- a bot opens its pouch with no glove this near
-local BOT_STUCK = 30              -- a bot that stays in place this long presses A: a jump, or the end of a tip's text
+local BOT_STUCK = 30              -- a bot that stays in place this long goes round, or presses A when it has no goal
 
 -- The nearest glove of the other side for a cursed bot, or nothing.
 local function bot_prey(p)
@@ -1050,6 +1180,8 @@ local function bot_choice(p)
     local use = not (name == "VENOM" and venom[p] or name == "RADAR" and radar[p] or name == "ARMOR" and armor[p]
       or name == "FROG" or name == "UNHEX" and #hexes == 0 or name == "WELL" and points[p] > 60)
     if use and charms[p] >= items[i][2] then can[#can + 1] = i end
+    -- VENOM two times in three when it can pay for it.
+    if use and name == "VENOM" and charms[p] >= items[i][2] and game.random(3) > 1 then return i end
   end
   return #can > 0 and can[game.random(#can)] or nil
 end
@@ -1058,52 +1190,129 @@ end
 local function bot_stuck(p)
   local f = game.frame()
   local x, y, z = game.pos(p)
-  local at = botAt[p]
+  local at = mind.at[p]
   if not x then return false end
   if not at or dist(x, y, z, at[1], at[2], at[3]) > 8 then
-    botAt[p] = {x, y, z, f}
+    mind.at[p] = {x, y, z, f}
     return false
   end
   return f - at[4] >= BOT_STUCK
 end
 
+-- The place bot p walks away from, or nothing: a hex, or the glove near it after it put one out.
+local function bot_fear(p, f, x, y, z)
+  for i = 1, #hexes do
+    local h = hexes[i]
+    if (h[5] == p or h[4] - f <= HEX_WARN) and dist(x, y, z, h[1], h[2], h[3]) < BOT_HEX then return h[1], h[3] end
+  end
+  if f < (mind.flee[p] or 0) then
+    local q = nearest(p, BOT_ALONE)
+    if q then
+      local qx, _, qz = game.pos(q)
+      return qx, qz
+    end
+  end
+end
+
+-- True when the ground goes on from a place in the direction dx, dz of length 1.
+local function bot_ground(x, y, z, dx, dz)
+  for d = 40, 100, 60 do
+    local h = game.ground(x + dx * d, y + 30, z + dz * d)
+    if not h or h < y - BOT_DROP then return false end
+  end
+  return true
+end
+
+-- Bot p goes toward a place, but turns aside at an edge, and stays where every way leads over one.
+local function bot_go(p, x, z, press)
+  local px, py, pz = game.pos(p)
+  local dx, dz = x - px, z - pz
+  local d = math.sqrt(dx * dx + dz * dz)
+  if d > 1 and game.on_ground(p) then
+    dx, dz = dx / d, dz / d
+    for i = 0, 7 do
+      -- The straight way, then ways that turn more and more, to one side and the other.
+      local a = (i + 1) // 2 * 0.75 * (i % 2 == p % 2 and 1 or -1)
+      local c, n = math.cos(a), math.sin(a)
+      local wx, wz = dx * c - dz * n, dx * n + dz * c
+      if bot_ground(px, py, pz, wx, wz) then
+        if i > 0 then x, z = px + wx * 200, pz + wz * 200 end
+        game.walk(p, x, z, press)
+        return
+      end
+    end
+    game.press(p, 0)
+    return
+  end
+  game.walk(p, x, z, press)
+end
+
+-- Bot p walks toward a place. When something holds it up, it goes to one side for a while, longer each time.
+local function bot_walk(p, x, z, press)
+  local f = game.frame()
+  local px, _, pz = game.pos(p)
+  local way = mind.way[p]
+  if way and f < way[3] then
+    bot_go(p, px + way[1], pz + way[2], (f + p) % 4 == 0 and A_BUTTON or 0)
+    return
+  end
+  if bot_stuck(p) then
+    local n = way and f - way[3] < 100 and math.min(way[4] + 1, 4) or 1
+    local a = (game.random(2) * 2 - 3) * (1 + game.random(8) / 8)
+    local dx, dz = x - px, z - pz
+    mind.way[p] = {dx * math.cos(a) - dz * math.sin(a), dx * math.sin(a) + dz * math.cos(a), f + 20 * n, n}
+    mind.at[p] = nil
+  end
+  bot_go(p, x, z, press)
+end
+
 local function bot_play(p)
   local f = game.frame()
+  local px, py, pz = game.pos(p)
+  if not px then return end
   local tap = (f + p) % 4 == 0
   if pouch[p] then
     local press = 0
     if (f + p) % 8 == 0 then
-      local want = botItem[p]
+      local want = mind.item[p]
       if not want then
         press = L_BUTTON
       elseif pouch[p] ~= want then
         press = R_BUTTON
       else
-        press, botItem[p] = A_BUTTON, nil
+        press, mind.item[p] = A_BUTTON, nil
       end
     end
-    botAt[p] = nil
+    mind.at[p] = nil
     game.press(p, press)
+    return
+  end
+  local fx, fz = bot_fear(p, f, px, py, pz)
+  if fx then
+    bot_walk(p, px + (px - fx) * 4 + 1, pz + (pz - fz) * 4, 0)
     return
   end
   local hit = lastHit[p]
   local v
-  if hit and hit[1] and alive[hit[1]] and f - hit[2] < 200 and (role[p] == "cursed" or points[p] <= BOT_ANGRY) then
+  if hit and hit[1] and alive[hit[1]] and f - hit[2] < BOT_CALM
+      and (role[p] ~= "cursed" and hit[4] >= BOT_ANGRY or role[p] == "cursed" and side(hit[1]) == 2) then
     v = hit[1]
-  elseif role[p] == "cursed" and not safe_time() then
-    if (f + p) % 10 == 0 or not botGoal[p] or not alive[botGoal[p]] then botGoal[p] = bot_prey(p) end
-    v = botGoal[p]
+  elseif mind.foe[p] and alive[mind.foe[p][1]] and f < mind.foe[p][2] and f >= (mind.rest[p] or 0) then
+    v = mind.foe[p][1]
+  elseif role[p] == "cursed" and not safe_time() and f >= (mind.rest[p] or 0) then
+    if (f + p) % 10 == 0 or not mind.goal[p] or not alive[mind.goal[p]] then mind.goal[p] = bot_prey(p) end
+    v = mind.goal[p]
   end
   if POUCH[role[p]] and charms[p] > 0 and (f + p * 7) % 40 == 0 and not (hit and f - hit[2] < 200)
       and not nearest(p, BOT_CLEAR) and game.on_ground(p) and not body_near(p) then
-    botItem[p] = bot_choice(p)
-    if botItem[p] then
+    mind.item[p] = bot_choice(p)
+    if mind.item[p] then
       game.press(p, L_BUTTON)
       return
     end
   end
   local to, d = v, v and apart(p, v)
-  if not v then
+  if not v and f >= (mind.rest[p] or 0) then
     for q = 0, 15 do
       if q ~= p and body[q] == 3 and here[q] and not (seen[p] and seen[p][q]) then
         local bd = apart(p, q)
@@ -1111,25 +1320,43 @@ local function bot_play(p)
       end
     end
   end
-  local stuck = bot_stuck(p)
+  -- A glove or a body that it can't get at, on a roof or behind a wall: it gives up for a while.
+  local h = v and lastHit[v]
+  if not to or h and h[1] == p and f - h[2] < 5 then mind.since[p] = f end
+  if to and f - (mind.since[p] or f) > BOT_CHASE then mind.rest[p], to = f + BOT_REST, nil end
   if not to or not d then
-    if stuck then game.press(p, tap and A_BUTTON or 0) end
+    local q = nearest(p, BOT_POLITE)
+    local _, qy = game.pos(q or p)
+    if q and math.abs(qy - py) < 50 or not bot_ground(px, py, pz, 1, 0) or not bot_ground(px, py, pz, -1, 0)
+        or not bot_ground(px, py, pz, 0, 1) or not bot_ground(px, py, pz, 0, -1) then
+      -- On past the others or away from an edge, by a way that changes every three seconds.
+      local way = (f // 60 * 5 + p * 7) % 16 * math.pi / 8
+      bot_walk(p, px + 200 * math.sin(way), pz + 200 * math.cos(way), 0)
+    elseif bot_stuck(p) then
+      game.press(p, tap and A_BUTTON or 0)
+    end
     return
   end
   local x, _, z = game.pos(to)
-  local press = 0
   if v and d <= SLAP_REACH - 5 then
     -- A bot on its ball gets off with A, and slaps the ball away with B.
-    if tap then press = game.has_ball(p) and (f + p) % 16 == 0 and A_BUTTON or B_BUTTON end
-  elseif not v and d <= BODY_REACH - 5 then
-    if tap then press = L_BUTTON end
-  elseif stuck and tap then
-    press = A_BUTTON
+    local press = 0
+    local q = nearest(p, SLAP_REACH)
+    if role[p] == "cursed" and q and side(q) == 1 then
+      -- The cursed know each other. One of two that go for the same glove leaves it.
+      if q < p then mind.flee[p] = f + BOT_FLEE end
+    elseif tap then
+      press = game.has_ball(p) and (f + p) % 16 == 0 and A_BUTTON or B_BUTTON
+    end
+    game.walk(p, x, z, press)
+  elseif not v and d <= BODY_REACH then
+    game.walk(p, x, z, tap and L_BUTTON or 0)
+  else
+    bot_walk(p, x, z, 0)
   end
-  game.walk(p, x, z, press)
 end
 
-function bot_frame()
+return function()
   local f = game.frame()
   for p = 0, 15 do
     if here[p] and game.bot(p) then
@@ -1145,7 +1372,7 @@ function bot_frame()
     end
   end
 end
-end
+end)()
 
 function on_action(p, name)
   if phase ~= "play" or not alive[p] or pouch[p] then return end
@@ -1203,7 +1430,11 @@ function on_frame()
           end
           if alive[p] then
             local hex = #hexes > 0 and hex_count(p) or nil
-            if hex ~= hexShown[p] then hexShown[p], hudDirty = hex, true end
+            if hex ~= hexShown[p] then
+              hexShown[p], hudDirty = hex, true
+              if hex then sound(p, "tick") end
+            end
+            if vanished[p] and f >= vanished[p] then vanish(p) end
           end
           if alive[p] and not game.dying(p) then
             turn(p)
@@ -1268,6 +1499,7 @@ function on_frame()
   -- The large texts and the search results go away when their time is up.
   for p = 0, 15 do
     if banners[p] and f > banners[p][3] then banners[p] = nil; hudDirty = true end
+    if hits[p] and f > hits[p][3] then hits[p] = nil; hudDirty = true end
     if cards[p] and f > cards[p][3] then cards[p] = nil; hudDirty = true end
   end
   legend()

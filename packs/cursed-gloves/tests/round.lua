@@ -248,10 +248,10 @@ P(c, A_)
 P(c, Z_)
 U(function() return points[T.s] < 100 end, 200)
 D(function() tSlamS, tSlamT, tSlamCause = points[T.s], points[T.t[4]], lastHit[T.s] and CAUSES[lastHit[T.s][3]] or 0 end)
--- The cursed glove slaps the seer and the last true glove out.
-D(function() T.charmsWas = charms[T.c] end)
+-- The cursed glove slaps the seer and the last true glove out. It gets points back for each.
+D(function() T.charmsWas, points[T.c] = charms[T.c], 50 end)
 slaps(c, s)
-D(function() tSeerCharm = charms[T.c] - T.charmsWas end)
+D(function() tSeerCharm, tKillPoints = charms[T.c] - T.charmsWas, points[T.c] end)
 slaps(c, t(4))
 U(function() return phase == "end" end, 100)
 D(function()
@@ -285,7 +285,8 @@ D(function() tHeldZ = pouch[T.c] or 0 end)
 P(c, R_)
 P(c, R_)
 P(c, A_)
-D(function() tVanishCharms = charms[T.c] end)
+W(2)
+D(function() tVanishCharms, tVanishOn = charms[T.c], num(vanished[T.c] and game.prop_pos(T.c) ~= nil) end)
 P(c, R_)
 P(c, A_)
 D(function() tFrogCharms = charms[T.c] end)
@@ -305,6 +306,7 @@ U(function() return phase == "end" end, 700)
 D(function()
   tWinner2 = winner == "cursed" and 1 or winner == "true" and 2 or 0
   tTrustA, tTrustV = trust[T.a], trust[T.v]
+  tVanishOff = num(not vanished[T.c] and game.prop_pos(T.c) == nil)
   T.round, T.share = 4800, 3
   HEX_FUSE = 400
 end)
