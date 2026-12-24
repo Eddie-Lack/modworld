@@ -393,8 +393,7 @@ local function pick_point()
   return false
 end
 
--- Stage 3: the points go to the spawns and the pads in turn, so that both are spread over the arena. The last ones are
--- spawns for a match of many gloves.
+-- Stage 3: the points go to the spawns and the pads in turn. The last ones are spawns for a match of many gloves.
 local function pick_done()
   local points = pick.points
   for n = 1, #points do
