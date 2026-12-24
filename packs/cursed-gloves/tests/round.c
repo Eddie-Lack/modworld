@@ -414,6 +414,7 @@ int main(int argc, char **argv) {
           text);
 
     ok = run_to_mark(7, 1500);
+    check(num("tLate") == 0x40, "the script reads the late joiner's buttons");
     snprintf(text, sizeof text,
              "the seer's WELL: %d charms left, %d well, the glove goes from %d to %d points, %d left in the well; a "
              "slam: the seer has %d and the true glove %d, cause %d",
