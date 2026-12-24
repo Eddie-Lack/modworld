@@ -84,6 +84,22 @@ local function buildRules()
   end
   s.gold = 0
   check(G.builds == 128 - 10 - 3, "the builds left count each tower once")
+  -- Each of the two players may build half of the towers. A sale gives no build back.
+  check(buildsLeft(0) == 59 - 3 and buildsLeft(1) == 59, "each player has an equal share of the builds")
+  s.built, s.gold = 59, 1000
+  build(0, 0, -120)
+  gives(0, "NO BUILDS LEFT", "no tower past a player's share")
+  s.built, s.gold = 3, 0
+  -- A build time gets short when no player can buy.
+  local other = players[1]
+  local gold, picks, own = other.gold, other.picks, s.picks
+  G.timer, s.picks = game.frame() + 300, 0
+  shortenBuildTime()
+  check(G.timer == game.frame() + 300, "a build time stays while a player has gold or a pick")
+  other.gold, other.picks = 39, 0
+  shortenBuildTime()
+  check(G.timer == game.frame() + 100, "a build time gets short when nobody can buy a tower")
+  other.gold, other.picks, s.picks = gold, picks, own
 end
 
 local old_frame = on_frame
@@ -93,6 +109,10 @@ function on_frame()
   check(game.enemy_count() <= 30 and #pool <= 30, "the level never holds more than 30 enemies")
   if G.phase == "wait" then
     return
+  end
+  for _, c in ipairs(creeps) do
+    local _, y = game.enemy(c.slot.k)
+    check(c.laps > 0 or c.d < 20 or y > -10, "the creeps walk on the floor")
   end
   if run == 1 then
     if step == 0 then

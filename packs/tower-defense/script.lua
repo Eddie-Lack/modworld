@@ -10,7 +10,7 @@
 --
 -- The game gives a level at most 30 enemies in its whole life, so the creeps are a pool: the script makes them
 -- once, keeps beaten ones in a pen far away, and sends them again. A tower is one of the game's pick-ups, which
--- no glove may take here. docs/notes.md has the design and what the game lacks for this mode.
+-- no glove may take here.
 
 local LEVEL = 38
 
@@ -44,14 +44,18 @@ end
 ---- The rules' numbers. All are this mod's own.
 
 local SETUP = 110         -- the frame the game is set up: the gloves have their control by then
-local FIRST_BUILD = 600   -- the build time before wave 1, in frames
-local OVER_TIME = 400     -- frames from the game's end to the next game
+local FIRST_BUILD = 400   -- the build time before wave 1, in frames
+local BROKE_BUILD = 100   -- the build time that is left once no player can pay for a tower
+local CHEAPEST = 40       -- the lowest price of a tower
+local OVER_TIME = 200     -- frames from the game's end to the next game
+local LEAK_TIME = 30      -- frames that a lost life shows
 local INTEREST_TIME = 400 -- frames between two payments of interest
 local INTEREST = 4        -- percent of a player's gold
 local SELL = 70           -- percent of a tower's price that a sale gives back
 local STRONG, WEAK = 1.75, 0.5
 local BASE_HEALTH = 34
-local GROWTH = 1.19       -- a wave's health over the wave before
+local GROWTH = 1.23       -- a wave's health over the wave before
+local TEAM_HEALTH = 1.1   -- the health that each more player adds, as a share of one player's
 local GRID = 20           -- towers stand on a grid of this size
 local PATH_CLEAR = 20     -- a tower's least distance from the path's middle
 local TOWER_CLEAR = 19    -- and from another tower
@@ -59,7 +63,7 @@ local NEAR = 14           -- a glove this near a tower stands at it
 local HOLD = 20           -- frames of Z held that sell
 local PICKUPS = 128       -- the pick-ups a level takes in its whole life: the path's marks and every tower built
 local SAFE = 60           -- the enemies stand still while a glove or ball is this near a creep
-local PEN = 1700
+local PEN = 6000          -- so far away that the game lets the enemies there rest: nearer ones fall below the arena
 
 -- The elements, in a circle: each beats the next.
 local ELEMENTS = {"TIDE", "EMBER", "MOSS", "SUN"}
@@ -125,6 +129,20 @@ local MAPS = {
 local BOUNDS_X, BOUNDS_Z = 230, 210
 local HOME_X, HOME_Z = 0, 40 -- where the gloves start
 
+-- The view TOP: every player's camera stands above the arena, and the whole path is in the picture. The picture has
+-- 320 by 240 points. SCALE is the points for one unit of the level at the height of the towers, and the arena's middle
+-- is at MIDDLE_X, MIDDLE_Y. The camera sees 45 degrees from top to bottom.
+local SCALE = 0.4
+local MIDDLE_X, MIDDLE_Y = 185, 140
+local CAMERA_X, CAMERA_Z = (160 - MIDDLE_X) / SCALE, (120 - MIDDLE_Y) / SCALE
+local CAMERA_Y = 12 + 289.7 / SCALE
+local LANE = 24            -- the drawn path's width
+local MARK_GAP = 65        -- the distance between marks on a path that isn't drawn
+local LANE_COLOR = 0xE0C080
+local END_COLOR = 0xFF3020
+local SHOT_TIME = 4        -- frames a shot flies in the picture
+local HEALTH_BARS = 8      -- creeps whose health shows: the ones farthest along
+
 ---- The game's state
 
 local on = game.level() == LEVEL
@@ -135,21 +153,25 @@ local G = {
   lives = 0,
   waves = 20,
   builds = 0,       -- towers the game may still build
+  allBuilds = 0,    -- and the ones it could build at the start
   path = nil,       -- the corners: {x, z, d} with d the distance from the start
   length = 0,
   toSpawn = 0,      -- creeps of the wave that are not out yet
   nextSpawn = 0,
   alive = 0,        -- creeps of the wave on the path
   total = 0,        -- the wave's health in all, for the bar
-  scale = 1,        -- the health and bounty for the number of players
+  scale = 1,        -- the bounty for the number of players
+  strength = 1,     -- and the creeps' health
   speed = "normal",
   interestAt = 0,
+  leakAt = -1000,   -- the frame of the last lost life
   result = 0,
 }
 local players = {}  -- by player: gold, pick, levels, choice, held, message
 local towers = {}   -- the towers that stand
 local pool = {}     -- every enemy the script made: {k, look, creep or nil, lost}
 local creeps = {}   -- the creeps on the path, in the order they came out
+local shots = {}    -- the shots in the picture: from x, z to tx, tz, since frame at
 local scouts = {}   -- the pool's enemies that show the next wave's path in a build time
 
 local function int(x)
@@ -209,6 +231,15 @@ local function pathDistance2(x, z)
   return best
 end
 
+local function topView()
+  return optView() == 2
+end
+
+-- A place of the level in the picture of the view TOP.
+local function onScreen(x, z)
+  return int(MIDDLE_X + x * SCALE + 0.5), int(MIDDLE_Y + z * SCALE + 0.5)
+end
+
 ---- The pool of enemies
 
 local function penPlace(i)
@@ -246,18 +277,27 @@ local function freeSlot(look)
 end
 
 -- Puts a slot's enemy at a place. The enemy keeps its own offset from its home, so the home moves by what is
--- missing.
+-- missing. Its height may differ a little, as it stands on the floor.
 local function pin(slot, x, y, z)
-  local ex, _, ez, _, live = game.enemy(slot.k)
+  local ex, ey, ez, _, live = game.enemy(slot.k)
   if not ex then
     return
+  end
+  if not slot.hx then
+    slot.dy = 0
+  end
+  if math.abs(y - ey) > 20 then
+    slot.dy = slot.dy + y - ey
   end
   slot.hx = (slot.hx or x) + (x - ex)
   slot.hz = (slot.hz or z) + (z - ez)
   if not live or slot.hx ~= slot.hx then
     slot.hx, slot.hz = x, z
   end
-  game.move_enemy(slot.k, slot.hx, y, slot.hz)
+  if slot.dy ~= slot.dy then
+    slot.dy = 0
+  end
+  game.move_enemy(slot.k, slot.hx, y + slot.dy, slot.hz)
 end
 
 ---- Players
@@ -288,7 +328,7 @@ local function addPlayer(p)
     return
   end
   local late = G.wave > 0 and 30 * (G.wave - 1) or 0
-  players[p] = {gold = optGold() + late, levels = {0, 0, 0, 0}, picks = picksDue(), pick = 1, choice = 1, held = 0,
+  players[p] = {gold = optGold() + late, levels = {0, 0, 0, 0}, picks = picksDue(), pick = 1, choice = 1, held = 0, built = 0,
                 last = 0, message = "", messageUntil = 0, flash = 0}
   if G.phase ~= "wait" then
     players[p].placeUntil = game.frame() + 3
@@ -345,7 +385,9 @@ end
 -- The tower a place stands at, or nothing.
 local function towerAt(x, z, reach)
   local best, bestD = nil, reach * reach
-  for _, t in ipairs(towers) do
+  -- Each step of ipairs is a call, which costs more of the script's work than this loop does.
+  for i = 1, #towers do
+    local t = towers[i]
     local d = (t.x - x) ^ 2 + (t.z - z) ^ 2
     if d < bestD then
       best, bestD = t, d
@@ -354,23 +396,40 @@ local function towerAt(x, z, reach)
   return best
 end
 
+local function onGrid(x, z)
+  return int(x / GRID + 0.5) * GRID, int(z / GRID + 0.5) * GRID
+end
+
+-- Why no tower can stand at a place of the grid, or nothing.
+local function siteProblem(gx, gz)
+  if gx < -BOUNDS_X or gx > BOUNDS_X or gz < -BOUNDS_Z or gz > BOUNDS_Z then
+    return "OUTSIDE"
+  end
+  if pathDistance2(gx, gz) < PATH_CLEAR * PATH_CLEAR then
+    return "PATH"
+  end
+  if towerAt(gx, gz, TOWER_CLEAR) then
+    return "TAKEN"
+  end
+end
+
+-- The towers a player may still build. The level takes a limited number, and each player has an equal share.
+local function buildsLeft(p)
+  return math.max(0, math.min(G.builds, G.allBuilds // math.max(1, playerCount()) - players[p].built))
+end
+
 local function build(p, x, z)
   local s = players[p]
   local def = TOWERS[s.choice]
-  local gx, gz = int(x / GRID + 0.5) * GRID, int(z / GRID + 0.5) * GRID
+  local gx, gz = onGrid(x, z)
   if not mayBuild(s, s.choice) then
     return say(p, "NO " .. def.name)
   end
-  if gx < -BOUNDS_X or gx > BOUNDS_X or gz < -BOUNDS_Z or gz > BOUNDS_Z then
-    return say(p, "OUTSIDE")
+  local problem = siteProblem(gx, gz)
+  if problem then
+    return say(p, problem)
   end
-  if pathDistance2(gx, gz) < PATH_CLEAR * PATH_CLEAR then
-    return say(p, "PATH")
-  end
-  if towerAt(gx, gz, TOWER_CLEAR) then
-    return say(p, "TAKEN")
-  end
-  if G.builds <= 0 then
+  if buildsLeft(p) <= 0 then
     return say(p, "NO BUILDS LEFT")
   end
   if s.gold < def[1].cost then
@@ -380,6 +439,7 @@ local function build(p, x, z)
     return say(p, "NO BUILDS LEFT")
   end
   G.builds = G.builds - 1
+  s.built = s.built + 1
   s.gold = s.gold - def[1].cost
   towers[#towers + 1] = {kind = s.choice, level = 1, x = gx, z = gz, owner = p, ready = 0,
                          pickup = game.pickup_count() - 1}
@@ -500,6 +560,8 @@ local function shoot(t)
     return
   end
   t.ready = game.frame() + row.wait
+  shots[#shots + 1] = {x = t.x, z = t.z, tx = c.x, tz = c.z, at = game.frame(), color = def.element > 0
+                       and COLORS[def.element] or PLAIN, reach = def.splash and row.reach}
   local e, owner = def.element, t.owner
   if def.splash then
     local x, z, r2 = c.x, c.z, row.reach * row.reach
@@ -547,7 +609,7 @@ end
 -- The health of one creep of wave w, before the kind's share.
 local function waveHealth(w)
   local difficulty = ({0.7, 1, 1.35, 1.8})[optDifficulty() + 1]
-  return BASE_HEALTH * GROWTH ^ (w - 1) * difficulty * G.scale
+  return BASE_HEALTH * GROWTH ^ (w - 1) * difficulty * G.strength
 end
 
 local function spawnCreep()
@@ -602,6 +664,7 @@ local function moveCreeps()
         c.d = c.d - length
         c.laps = c.laps + 1
         G.lives = G.lives - (c.boss and 5 or 1)
+        G.leakAt = f
         c.slot.hx, c.slot.hz = nil, nil
       end
       c.x, c.z = along(c.d, c.flies)
@@ -649,14 +712,28 @@ end
 
 ---- The game's course
 
+-- Marks the path's corners. A part of the path that the picture can't show as a lane (drawLane) has marks between
+-- its corners too.
+local function markPath()
+  for i, b in ipairs(G.path) do
+    local a = G.path[i - 1]
+    if a and not (topView() and (a.x == b.x or a.z == b.z)) then
+      local n = int((b.d - a.d) / MARK_GAP + 0.5)
+      for k = 1, n - 1 do
+        game.spawn_pickup(MARK_LOOK, a.x + (b.x - a.x) * k / n, 12, a.z + (b.z - a.z) * k / n, 30000)
+      end
+    end
+    game.spawn_pickup(MARK_LOOK, b.x, 12, b.z, 30000)
+  end
+end
+
 local function setup()
   G.path, G.length = makePath(MAPS[optMap() + 1])
   local a, b = G.path[1], G.path[#G.path]
   G.flight = ((b.x - a.x) ^ 2 + (b.z - a.z) ^ 2) ^ 0.5
-  for _, corner in ipairs(G.path) do
-    game.spawn_pickup(MARK_LOOK, corner.x, 12, corner.z, 30000)
-  end
+  markPath()
   G.builds = PICKUPS - game.pickup_count()
+  G.allBuilds = G.builds
   makePool()
   G.lives = optLives()
   G.waves = optWaves()
@@ -664,6 +741,8 @@ local function setup()
   G.timer = game.frame() + FIRST_BUILD
   G.interestAt = game.frame() + FIRST_BUILD + INTEREST_TIME
   game.no_hurt(true)
+  -- From above, the names cover the towers and the lanes.
+  game.hide_names(topView())
   game.keep_ball(true)
   game.ball_forms(0)
   game.input("no_z")
@@ -686,6 +765,7 @@ local function startWave()
   G.wave = G.wave + 1
   G.phase = "wave"
   G.scale = 1 + 0.75 * (playerCount() - 1)
+  G.strength = 1 + TEAM_HEALTH * (playerCount() - 1)
   local kind = KINDS[waveRow(G.wave)[1]]
   G.toSpawn = kind.count
   G.nextSpawn = game.frame()
@@ -720,6 +800,20 @@ local function waveCleared()
   G.phase = "build"
   G.timer = game.frame() + optBuildTime()
   sendScouts()
+end
+
+-- A build time gets short once no player has a pick left or the gold for a tower.
+local function shortenBuildTime()
+  if G.timer - game.frame() <= BROKE_BUILD then
+    return
+  end
+  for p = 0, 15 do
+    local s = players[p]
+    if s and game.has_player(p) and (s.picks > 0 or s.gold >= CHEAPEST) then
+      return
+    end
+  end
+  G.timer = game.frame() + BROKE_BUILD
 end
 
 local function interest()
@@ -847,49 +941,162 @@ local function waveText(w)
   return text
 end
 
-local function draw()
+-- A box in the picture. A glove can fall far outside it.
+local function box(p, x, y, w, h, color, alpha)
+  if x >= 0 and x <= 320 and y >= 0 and y <= 240 then
+    game.hud_box(p, x, y, w, h, color, alpha)
+  end
+end
+
+-- The path as a lane in the picture. A lane has only parts along x or z.
+local function drawLane()
+  for i = 2, #G.path do
+    local a, b = G.path[i - 1], G.path[i]
+    local x, y = onScreen((a.x + b.x) / 2, (a.z + b.z) / 2)
+    if a.z == b.z then
+      box(-1, x, y, int((math.abs(b.x - a.x) + LANE) * SCALE), int(LANE * SCALE), LANE_COLOR, 90)
+    elseif a.x == b.x then
+      box(-1, x, y, int(LANE * SCALE), int((math.abs(b.z - a.z) - LANE) * SCALE), LANE_COLOR, 90)
+    end
+  end
+end
+
+-- The wave's health at the bottom of the screen.
+local function drawWaveBar()
+  local sum = 0
+  for _, c in ipairs(creeps) do
+    sum = sum + c.health
+  end
+  local row = waveRow(G.wave)
+  sum = sum + G.toSpawn * waveHealth(G.wave) * KINDS[row[1]].health
+  local w = math.max(2, math.min(120, int(120 * sum / G.total)))
+  game.hud_box(-1, 160, 232, 124, 8, 0x000000, 200)
+  if #creeps + G.toSpawn > 0 then
+    game.hud_box(-1, 100 + w // 2, 232, w, 4, row[2] > 0 and COLORS[row[2]] or PLAIN, 255)
+  end
+end
+
+-- What a player stands at: a tower's range, or the place of the next tower, in red where none can stand.
+local function drawRanges()
+  for p = 0, 15 do
+    if players[p] and game.has_player(p) then
+      local x, _, z = game.pos(p)
+      local t = towerAt(x, z, NEAR)
+      if t then
+        local size = int(TOWERS[t.kind][t.level].range * SCALE * 2)
+        local sx, sy = onScreen(t.x, t.z)
+        box(p, sx, sy, size, size, PLAIN, 50)
+      else
+        local gx, gz = onGrid(x, z)
+        local sx, sy = onScreen(gx, gz)
+        local size = int(GRID * SCALE)
+        box(p, sx, sy, size, size, siteProblem(gx, gz) and 0xFF4030 or 0x60FF60, 130)
+      end
+    end
+  end
+end
+
+-- The health of the wounded creeps that are farthest along.
+local function drawHealth()
+  local wounded = {}
+  for i, c in ipairs(creeps) do
+    if c.health < c.max then
+      wounded[#wounded + 1] = {c = c, i = i, d = c.d}
+    end
+  end
+  table.sort(wounded, function(a, b)
+    if a.d ~= b.d then
+      return a.d > b.d
+    end
+    return a.i < b.i
+  end)
+  for k = 1, math.min(#wounded, HEALTH_BARS) do
+    local c = wounded[k].c
+    local full = c.boss and 24 or 12
+    local w = math.max(1, int(full * c.health / c.max))
+    local x, y = onScreen(c.x, c.z)
+    box(-1, x, y - 7, w, 3, c.element > 0 and COLORS[c.element] or PLAIN, 255)
+  end
+end
+
+-- Each shot flies from its tower to its creep. A BOMB's shot ends in a square of its reach.
+local function drawShots()
   local f = game.frame()
-  game.board(1, "LIVES " .. (G.lives > 0 and G.lives or 0) .. "  WAVE " .. G.wave .. "/" .. G.waves)
-  if G.phase == "build" then
-    game.board(2, "NEXT " .. waveText(G.wave + 1))
-    game.board(3, "IN " .. (G.timer - f) // 20 + 1)
-  elseif G.phase == "wave" then
-    game.board(2, waveText(G.wave))
-    game.board(3, "LEFT " .. G.alive + G.toSpawn)
-  elseif G.phase == "won" then
-    game.board(2, "VICTORY")
-    game.board(3, "")
-  elseif G.phase == "lost" then
-    game.board(2, "DEFEAT")
-    game.board(3, "")
+  for i = #shots, 1, -1 do
+    local shot = shots[i]
+    local t = (f - shot.at + 1) / SHOT_TIME
+    if t > (shot.reach and 1.5 or 1) then
+      table.remove(shots, i)
+    elseif t > 1 then
+      local x, y = onScreen(shot.tx, shot.tz)
+      local size = int(shot.reach * SCALE * 2)
+      box(-1, x, y, size, size, 0xFF9020, 110)
+    else
+      local x, y = onScreen(shot.x + (shot.tx - shot.x) * t, shot.z + (shot.tz - shot.z) * t)
+      box(-1, x, y, 4, 4, shot.color, 255)
+    end
   end
-  game.board(4, "BUILDS " .. G.builds)
-  -- The game draws only about 180 characters of text in a frame, so the count of games shows between games.
-  if G.phase ~= "wave" and (G.wave == 0 or G.phase ~= "build") then
-    game.board(5, "WON " .. game.session(0) .. "  LOST " .. game.session(1))
-  else
-    game.board(5, "")
-  end
+end
+
+-- The screens hold 32 boxes and texts in all, so the ones that matter most come first. A box that has no room is
+-- left out.
+local function drawHud()
+  local f = game.frame()
+  local top = topView()
   game.hud_clear()
-  if G.phase == "wave" and G.total > 0 then
-    local sum = 0
-    for _, c in ipairs(creeps) do
-      sum = sum + c.health
-    end
-    local kind = KINDS[waveRow(G.wave)[1]]
-    sum = sum + G.toSpawn * waveHealth(G.wave) * kind.health
-    local e = waveRow(G.wave)[2]
-    local w = int(120 * sum / G.total)
-    if w > 120 then w = 120 end
-    game.hud_box(-1, 160, 226, 124, 8, 0x000000, 200)
-    if w > 0 then
-      game.hud_box(-1, 100 + w // 2, 226, w, 4, e > 0 and COLORS[e] or PLAIN, 255)
-    end
+  if G.phase == "won" or G.phase == "lost" then
+    game.hud_text(-1, 160, 120, G.phase == "won" and "VICTORY" or "DEFEAT",
+                  G.phase == "won" and 0x60FF60 or 0xFF4030, 3)
+  end
+  if f < G.leakAt + LEAK_TIME and G.lives > 0 then
+    game.hud_text(-1, 160, 30, "LIVES " .. G.lives, 0xFF4030, 2)
   end
   for p = 0, 15 do
     local s = players[p]
     if s and game.has_player(p) then
-      game.hud_text(p, 160, 212, "GOLD " .. s.gold, s.flash > f and 0x60FF60 or 0xFFD040)
+      game.hud_text(p, 160, 220, "GOLD " .. s.gold .. "  BUILDS " .. buildsLeft(p),
+                    s.flash > f and 0x60FF60 or 0xFFD040)
+    end
+  end
+  if G.phase == "wave" and G.total > 0 then
+    drawWaveBar()
+  end
+  if top then
+    drawLane()
+    local x, y = onScreen(G.path[#G.path].x, G.path[#G.path].z)
+    local size = f < G.leakAt + LEAK_TIME and 20 or 12
+    box(-1, x, y, size, size, END_COLOR, 220)
+    drawRanges()
+    if G.phase == "wave" then
+      drawHealth()
+    end
+    drawShots()
+  else
+    shots = {}
+  end
+end
+
+local function draw()
+  local f = game.frame()
+  -- Line 1 stays empty: the tower's panel covers it.
+  game.board(2, "LIVES " .. (G.lives > 0 and G.lives or 0) .. "  WAVE " .. G.wave .. "/" .. G.waves)
+  if G.phase == "build" then
+    game.board(3, "NEXT " .. waveText(G.wave + 1))
+    game.board(4, "IN " .. (G.timer - f) // 20 + 1)
+  elseif G.phase == "wave" then
+    game.board(3, waveText(G.wave))
+    game.board(4, "LEFT " .. G.alive + G.toSpawn)
+  end
+  -- The game draws only about 180 characters of text in a frame, so the count of games shows between games.
+  local count = "WON " .. game.session(0) .. "  LOST " .. game.session(1)
+  if G.phase == "won" or G.phase == "lost" then
+    game.board(3, count)
+    game.board(4, "")
+  end
+  game.board(5, G.phase == "build" and G.wave == 0 and count or "")
+  for p = 0, 15 do
+    local s = players[p]
+    if s and game.has_player(p) then
       local top, bottom
       if s.picks > 0 and G.phase ~= "wait" then
         top = "PICK " .. ELEMENTS[s.pick] .. " " .. (s.levels[s.pick] + 1)
@@ -906,12 +1113,14 @@ local function draw()
           bottom = s.message
         elseif t then
           local tdef = TOWERS[t.kind]
-          bottom = tdef.name .. " " .. t.level .. "  P" .. (t.owner + 1)
+          bottom = tdef.name .. " " .. t.level
           if t.owner == p then
             if t.level < 3 then
               bottom = bottom .. "  UP " .. tdef[t.level + 1].cost
             end
             bottom = bottom .. "  SELL " .. spent(t) * SELL // 100
+          else
+            bottom = bottom .. "  P" .. (t.owner + 1)
           end
         else
           bottom = ""
@@ -922,28 +1131,48 @@ local function draw()
   end
 end
 
----- The computer's players (the Debug menu's Bots). A bot takes its element picks. Then it walks to the free place
--- that covers the most of the path and builds there, or walks to one of its towers and upgrades it. Each bot takes
--- another of the best places.
+---- The computer's players (the Debug menu's Bots). A bot first picks an element of its own, and later others. It
+-- builds its kinds of tower in a fixed order at the free places that cover the most of the path. Each bot takes
+-- another of the best places. Once it has a few towers, it upgrades them.
 
 local bots = {}
 
-local function botPlace(p)
-  local x, _, z = game.pos(p)
-  local found = {}
-  for gx = -BOUNDS_X + GRID, BOUNDS_X - GRID, GRID do
-    for gz = -BOUNDS_Z + GRID, BOUNDS_Z - GRID, GRID do
+-- The places of the grid beside the path, and points along the path. They stay the same for a whole game.
+local botCells, botPoints
+
+local function botMap()
+  botCells, botPoints = {}, {}
+  for gx = -BOUNDS_X // GRID * GRID + GRID, BOUNDS_X - GRID, GRID do
+    for gz = -BOUNDS_Z // GRID * GRID + GRID, BOUNDS_Z - GRID, GRID do
       local d2 = pathDistance2(gx, gz)
-      if d2 >= PATH_CLEAR * PATH_CLEAR and d2 < 50 * 50 and not towerAt(gx, gz, TOWER_CLEAR) then
-        local cover = 0
-        for d = 0, G.length, 40 do
-          local px, pz = along(d)
-          if (px - gx) ^ 2 + (pz - gz) ^ 2 < 60 * 60 then
-            cover = cover + 1
-          end
-        end
-        found[#found + 1] = {x = gx, z = gz, score = cover * 1000 - int(((gx - x) ^ 2 + (gz - z) ^ 2) ^ 0.5)}
+      if d2 >= PATH_CLEAR * PATH_CLEAR and d2 < 50 * 50 then
+        botCells[#botCells + 1] = {x = gx, z = gz}
       end
+    end
+  end
+  for d = 0, G.length, 40 do
+    local x, z = along(d)
+    botPoints[#botPoints + 1] = {x = x, z = z}
+  end
+end
+
+local function botPlace(p, range, skip)
+  if not botCells then
+    botMap()
+  end
+  local x, _, z = game.pos(p)
+  local found, r2 = {}, range * range
+  for _, cell in ipairs(botCells) do
+    local gx, gz = cell.x, cell.z
+    if not towerAt(gx, gz, TOWER_CLEAR) then
+      local cover = 0
+      for i = 1, #botPoints do
+        local dx, dz = botPoints[i].x - gx, botPoints[i].z - gz
+        if dx * dx + dz * dz < r2 then
+          cover = cover + 1
+        end
+      end
+      found[#found + 1] = {x = gx, z = gz, score = cover * 1000 - int(((gx - x) ^ 2 + (gz - z) ^ 2) ^ 0.5)}
     end
   end
   table.sort(found, function(a, b)
@@ -955,22 +1184,53 @@ local function botPlace(p)
     end
     return a.z < b.z
   end)
-  return found[math.min(p % 4 + 1, #found)]
+  return found[math.min(p % 4 + 1 + skip, #found)]
 end
 
-local function botGoal(p, s)
-  -- An upgrade that the gold pays for comes first, every second time.
-  if (#towers + p) % 2 == 0 then
-    for _, t in ipairs(towers) do
+-- The element a bot picks next: its own and the next one in the circle in turn, and then the third.
+local BOT_PICKS = {0, 1, 0, 1, 2, 0, 1}
+local function botPick(p, s)
+  local n = s.levels[1] + s.levels[2] + s.levels[3] + s.levels[4]
+  return (p + (BOT_PICKS[n + 1] or 2)) % 4 + 1
+end
+
+-- The kind of the tower a bot builds when it has n: two DARTs, and then its element, a BOMB, its second element and
+-- a DART in turn.
+local function botKind(p, s, n)
+  local step = n % 4
+  if n < 2 or step == 1 then
+    return 1
+  elseif step == 3 then
+    return 2
+  end
+  local e = (p + (step == 0 and 1 or 0)) % 4 + 1
+  return s.levels[e] > 0 and e + 2 or p % 4 + 3
+end
+
+local function botGoal(p, s, b)
+  local own, cheap, cheapCost = 0, nil, 0
+  for _, t in ipairs(towers) do
+    if t.owner == p then
+      own = own + 1
       local def = TOWERS[t.kind]
-      if t.owner == p and t.level < 3 and (def.element == 0 or s.levels[def.element] > t.level)
-         and s.gold >= def[t.level + 1].cost then
-        return {x = t.x, z = t.z, tower = t}
+      if t.level < 3 and (def.element == 0 or s.levels[def.element] > t.level) then
+        local cost = def[t.level + 1].cost
+        if not cheap or cost < cheapCost then
+          cheap, cheapCost = t, cost
+        end
       end
     end
   end
-  if mayBuild(s, s.choice) and G.builds > 0 and s.gold >= TOWERS[s.choice][1].cost then
-    return botPlace(p)
+  if cheap and (own >= 3 + G.wave // 2 or buildsLeft(p) == 0) then
+    return s.gold >= cheapCost and {x = cheap.x, z = cheap.z, tower = cheap} or nil
+  end
+  if buildsLeft(p) > 0 then
+    local kind = botKind(p, s, own)
+    if s.choice ~= kind then
+      b.turn = true
+    elseif s.gold >= TOWERS[kind][1].cost then
+      return botPlace(p, TOWERS[kind][1].range, b.skip or 0)
+    end
   end
 end
 
@@ -985,34 +1245,50 @@ local function botFrame(f)
         b.goal, b.tap = nil, 0
         game.press(p)
       elseif s.picks > 0 then
-        game.press(p, (f + p) % 4 == 0 and Z or 0)
+        game.press(p, (f + p) % 4 == 0 and (s.pick == botPick(p, s) and Z or R) or 0)
       elseif b.tap > 0 then
         -- Z held for two frames and let go: a build or an upgrade.
         b.tap = b.tap - 1
         game.press(p, b.tap > 0 and Z or 0)
         if b.tap == 0 then
-          b.goal = nil
+          b.done, b.goal = b.goal, nil
         end
       else
         if b.goal and b.goal.tower == nil and towerAt(b.goal.x, b.goal.z, TOWER_CLEAR) then
           b.goal = nil
         end
+        if b.goal and f > b.goal.last then
+          b.done, b.goal = b.goal, nil
+        end
         if not b.goal and (f + p * 7) % 20 == 0 then
-          b.goal = botGoal(p, s)
-          -- Another kind of tower now and then.
-          if not b.goal and (f + p * 7) % 200 == 0 then
-            b.cycle = true
+          -- Where no tower came to stand, the next try is at another place.
+          if b.done and not b.done.tower then
+            b.skip = towerAt(b.done.x, b.done.z, 1) and 0 or (b.skip or 0) + 1
+          end
+          b.done = nil
+          b.goal = botGoal(p, s, b)
+          if b.goal then
+            b.goal.last = f + 200
           end
         end
         local x, _, z = game.pos(p)
-        if b.cycle then
-          b.cycle = nil
+        local still = b.x and (b.x - x) ^ 2 + (b.z - z) ^ 2 < 1
+        b.x, b.z = x, z
+        local d = b.goal and ((b.goal.x - x) ^ 2 + (b.goal.z - z) ^ 2) ^ 0.5
+        if b.turn then
+          b.turn = nil
           game.press(p, R)
-        elseif not b.goal then
+        elseif not b.goal or d < 8 and not still then
           game.press(p)
-        elseif (b.goal.x - x) ^ 2 + (b.goal.z - z) ^ 2 < 5 * 5 then
+        elseif d < 8 then
           b.tap = 3
           game.press(p, Z)
+        elseif d < 45 and topView() then
+          -- Slower near the goal: a glove at full speed circles it.
+          local k = math.max(28, d * 1.7) / d
+          game.press(p, 0, int((b.goal.x - x) * k), int((z - b.goal.z) * k))
+        elseif d < 45 and f % 3 == 0 then
+          game.press(p)
         else
           game.walk(p, b.goal.x, b.goal.z)
         end
@@ -1083,6 +1359,11 @@ function on_frame()
       if not players[p] then
         addPlayer(p)
       end
+      if topView() then
+        game.camera(p, CAMERA_X, CAMERA_Y, CAMERA_Z + 1, CAMERA_X, 0, CAMERA_Z)
+      else
+        game.camera(p)
+      end
       if players[p].placeUntil and f <= players[p].placeUntil then
         toHome(p)
       end
@@ -1092,6 +1373,7 @@ function on_frame()
   botFrame(f)
   if G.phase == "build" then
     moveScouts()
+    shortenBuildTime()
     if f >= G.timer then
       startWave()
     end
@@ -1120,7 +1402,8 @@ function on_frame()
     interest()
   end
   guard()
-  local view = ({"none", "far", "bird"})[optView() + 1]
+  -- The glove's hearts, lives and garibs count for nothing here.
+  local view = ({"no_hud", "far", "no_hud"})[optView() + 1]
   if view ~= G.view then
     G.view = view
     game.view(view)
@@ -1128,4 +1411,5 @@ function on_frame()
   if f % 5 == 0 then
     draw()
   end
+  drawHud()
 end
