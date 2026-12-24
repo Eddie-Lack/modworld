@@ -16,7 +16,7 @@ lua   tShooter, tWinner = L.shooter or -1, L.winner or -1
 lua end
 lua local sx, sy, sz
 lua tAt[99] = function() sx, sy, sz = game.pos(0) end
-lua for round = 1, 4 do tAt[100 + (round - 1) * 400 - 2] = function() if sx then game.place(0, sx, sy, sz) end end end
+lua for round = 1, 4 do tAt[100 + (round - 1) * 460 - 2] = function() if sx then game.place(0, sx, sy, sz) end end end
 start
 option 0 3
 option 2 0
@@ -29,9 +29,10 @@ board 2   {1} ....
 tap 0 8000
 run 8
 tap 0 8000
-run 60
+run 90
 num tShooter == 1
-run 332
+board 1   {0} .... 100
+run 362
 num tShooter == 0
 num tLetters1 == 1
 num tLetters0 == 0
@@ -39,17 +40,17 @@ board 2   {1} B...
 tap 0 8000
 run 8
 tap 0 8000
-run 392
+run 452
 num tLetters1 == 2
 tap 0 8000
 run 8
 tap 0 8000
-run 392
+run 452
 num tLetters1 == 3
 tap 0 8000
 run 8
 tap 0 8000
-run 392
+run 452
 num tLetters1 == 4
 num tPhase == 4
 num tWinner == 0
