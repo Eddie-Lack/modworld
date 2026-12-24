@@ -39,7 +39,7 @@ run 1130
 num tPhase == 4
 num tWinner == 0
 num tHealth1 == 2
-board 1 WINNER {0}
+board 1 1 {0} 150
 show 1 SCORE 0
 run 260
 num tPhase == 2

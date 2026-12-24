@@ -23,4 +23,4 @@ num tPhase == 4
 num tLetters0 == 4
 num tLetters1 == 4
 num tWinner == -1
-board 1 TIE
+board 1 {0} BALL 0

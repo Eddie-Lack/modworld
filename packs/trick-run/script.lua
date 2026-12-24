@@ -6,8 +6,8 @@
 -- LINK frames without a new trick. A walk on the ball keeps a combo open. A combo is lost, with the special meter,
 -- when the glove is hurt, dies, or touches the ground too soon after a trick in the air. That is a fall.
 --
--- A trick is worth less each time the player uses it in a run (STALE). In one combo, the same trick counts twice at
--- most.
+-- A trick is worth less each time the player uses it in a run (STALE). In SPELL OUT each round starts anew. In one
+-- combo, the same trick counts twice at most.
 --
 -- Paid combos fill the special meter. A full meter is lit: the glove runs faster and jumps higher, the ball glows,
 -- and three orders of moves in one combo become special tricks (SPECIALS). A special trick empties the meter, and its
@@ -50,7 +50,7 @@ local SPECIAL_FULL = 1000   -- the special meter's top
 local SPECIAL_KEEP = 400    -- a lit meter goes out below this
 local SPECIAL_POINTS = 4    -- points of a paid combo for one unit of the meter
 local METER_LOSS = 100      -- a loss of this much of the meter is a fall on the screen, without a combo too
-local STALE = {100, 75, 50, 25, 10}  -- percent of a trick's value at its 1st, 2nd, ... use in a run
+local STALE = {100, 75, 50, 25, 10}  -- percent of a trick's value at its 1st, 2nd, ... use in a run (SPELL OUT: a round)
 local GARIB_POINTS = 25     -- a garib taken in a combo
 local GARIB_LINE = 5        -- garibs in one combo that make a garib line
 local WALK_START = 10       -- frames on the ball before the walk is a trick
@@ -174,7 +174,7 @@ local function new_player()
     names = {},             -- its tricks' labels
     moves = {},             -- its moves, for the special tricks
     inCombo = {},           -- by trick: uses in this combo
-    used = {},              -- by trick: uses in this run
+    used = {},              -- by trick: uses in this run, or in this round of SPELL OUT
     cells = {},             -- TURF: the squares of this combo's tricks
     link = 0,               -- the frame at which the combo is paid
     garibs = 0,             -- garibs taken in this combo
@@ -771,6 +771,11 @@ local function spell_next()
     repeat
       table.insert(L.order, (table.remove(L.order, 1)))
     until spell_in(L.order[1])
+    for _, p in ipairs(L.order) do
+      if P[p] then
+        P[p].used = {}
+      end
+    end
     L.gapEnd = game.frame() + ROUND_GAP
   end
   L.dirty = true
@@ -860,6 +865,13 @@ local function letters_text()
   return text
 end
 
+-- The end of a run that has a winner or a tie.
+local function winner_text()
+  if L.phase == "results" and L.mode ~= MODE_GOALS and (L.winner or L.tie) then
+    return L.winner and "WINNER {" .. L.winner .. "}" or "TIE"
+  end
+end
+
 -- The board: the goals before and after a run, the ranking in the other modes. Gives the colors of the marks beside
 -- its lines: gold for a goal that is done and for the player whose turn it is, and in Turf the holders' colors.
 local function board()
@@ -909,16 +921,19 @@ local function board()
         lines[i] = i .. " {" .. p .. "} " .. (turf and (turf[p] or 0) or P[p].score)
         if turf then
           marks[i] = TURF_COLORS[p % 8 + 1]
-          -- The score breaks a tie of the squares.
-          if L.phase == "results" then
+          -- The score breaks a tie of the squares. Only a tie for the first place shows it: a picture has room for about
+          -- 180 letters.
+          local first = turf[list[1]] or 0
+          if L.phase == "results" and i <= 3 and first == (turf[list[2]] or 0) and first == (turf[p] or 0) then
             lines[i] = lines[i] .. "  " .. P[p].score
           end
         end
       end
     end
   end
-  if L.phase == "results" and L.mode ~= MODE_GOALS and (L.winner or L.tie) then
-    table.insert(lines, 1, L.winner and "WINNER {" .. L.winner .. "}" or "TIE")
+  -- An older game has no names in the texts of hud, which shows the winner otherwise.
+  if winner_text() and not NEW_HUD then
+    table.insert(lines, 1, winner_text())
     for i = 8, 1, -1 do
       marks[i + 1] = marks[i]
     end
@@ -978,6 +993,10 @@ local function hud(marks)
       game.hud_text(-1, 160, 82 + 18 * (i - 1), "{" .. p .. "} " .. string.sub(word(), 1, L.letterCount[p] or 0), RED, 2)
       used = used + 1
     end
+  end
+  if winner_text() and NEW_HUD then
+    game.hud_text(-1, 160, 182, winner_text(), GOLD, 2)
+    used = used + 1
   end
   -- After the clock: whose combo is still open.
   local open = NEW_HUD and L.phase == "overtime" and open_player()
@@ -1384,7 +1403,7 @@ end
 -- how many frames it is held, 2 when left out. len is the row's length: it ends with a wait for the combo's pay.
 -- way is the safe ground that a long row needs. under is the frame until which the bot follows its lobbed ball.
 -- tricks are the row's tricks, and special is the special trick that it ends with while the meter is lit.
--- spot marks a row that stays where it is.
+-- spot marks a row that stays where it is. ball marks a row that sends the ball a short way ahead.
 local A, B, Z, SPELL = 0x8000, 0x4000, 0x2000, 0x4010
 local BOT_ROWS = {
   {{0, Z}, {34, A}, {42, A}, {48, Z}, len = 84, tricks = {"cartwheel", "double_jump", "slam"}, special = "comet"},
@@ -1398,15 +1417,18 @@ local BOT_ROWS = {
       tricks = {"spell", "double_jump", "slam"}},
 }
 local BOT_BALL = {
-  {{0, B}, {6, A, 4}, spot = true, len = 50, tricks = {"bounce", "air_slap"}},
-  {{0, A}, under = 40, spot = true, len = 70, tricks = {"lob", "catch"}},
-  {{0, A}, {42, B}, {48, A, 4}, under = 40, spot = true, len = 90,
+  {{0, B}, {6, A, 4}, ball = true, len = 50, tricks = {"bounce", "air_slap"}},
+  {{0, A}, under = 40, ball = true, len = 70, tricks = {"lob", "catch"}},
+  {{0, A}, {42, B}, {48, A, 4}, under = 40, ball = true, len = 90,
       tricks = {"lob", "catch", "bounce", "air_slap"}},
   {{0, B, 28}, {48, Z}, {82, A}, {90, A}, {96, Z}, way = 280, len = 132,
       tricks = {"throw", "cartwheel", "double_jump", "slam"}, special = "comet"},
   {{0, B, 28}, {50, A}, {58, A}, {64, Z}, len = 100, tricks = {"throw", "double_jump", "slam"}},
 }
 local BOT_REACH = 200       -- the way a cartwheel or a slapped ball needs
+local BOT_BALL_REACH = 150  -- and the way that a lobbed ball needs, with the steps that turn the glove
+local BOT_BALL_LAND = 90    -- the part of it that is left once the glove stands
+local BOT_IDLE = 100        -- frames without a row after which the bot does one where it stands
 local bots = {}
 
 -- True when the way from the bot over dist units in the direction dx, dz has ground without a deep drop or a wall.
@@ -1493,17 +1515,19 @@ local function bot_worth(st, row)
 end
 
 -- The row for now: the one worth most among those with safe ground, with some chance in it. Without safe ground, a
--- row on the spot. A bot with only worn rows on the spot walks on half the time: then it gives nothing. In a turn of
--- Spell Out it always does a row.
-local function bot_row(st, rows, safe, ground)
+-- row on the spot, or with a short safe way ahead (near) a row for the ball. A bot with only worn rows of that kind
+-- walks on half the time: then it gives nothing. A bot that must do a row does one, as in each turn of Spell Out.
+local function bot_row(st, rows, safe, near, must, ground)
   local best, row = -1, nil
   for _, r in ipairs(rows) do
-    local v = (safe or r.spot) and bot_worth(st, r) * (50 + game.random(50)) or -1
+    -- In Spell Out every round starts without wear, and the bots would all do the same row.
+    local v = (safe or r.spot or r.ball and near) and bot_worth(st, r) * (turns() and game.random(100) or
+        50 + game.random(50)) or -1
     if v > best and (not safe or ground(r.way or BOT_REACH)) then
       best, row = v, r
     end
   end
-  if not row or (row.spot and best < 200 * 75 and not turns() and game.random(2) > 1) then
+  if not row or ((row.spot or row.ball) and best < 200 * 75 and not must and game.random(2) > 1) then
     return nil
   end
   return row
@@ -1513,8 +1537,16 @@ local function bot_play(p, b, f)
   local x, y, z = game.pos(p)
   local bx, _, bz = game.ball_pos(p)
   local has = game.has_ball(p)
+  b.last = b.last or f
+  local must = turns() or f - b.last > BOT_IDLE
   if b.row then
     local t = f - b.start
+    -- The glove slides on for some way with its ball. When it stands at an edge now, the bot looks for another place.
+    if t == 0 and b.row.ball and not bot_safe(x, y, z, b.dx, b.dz, BOT_BALL_LAND) then
+      b.row, b.dx = nil, nil
+      game.press(p)
+      return
+    end
     local buttons = 0
     for _, press in ipairs(b.row) do
       if t >= press[1] and t < press[1] + (press[3] or 2) then
@@ -1529,7 +1561,7 @@ local function bot_play(p, b, f)
       game.press(p, buttons)
     end
     if t >= b.row.len then
-      b.row, b.dx = nil, nil
+      b.row, b.dx, b.last = nil, nil, f
     end
     return
   end
@@ -1576,7 +1608,7 @@ local function bot_play(p, b, f)
     game.press(p)
     return
   end
-  if f < b.go and not there and bot_safe(x, y, z, b.dx, b.dz, 80) then
+  if f < b.go and not there and (not must or turns()) and bot_safe(x, y, z, b.dx, b.dz, 80) then
     if b.ball and bx then
       b.tx, b.tz = bx, bz
     end
@@ -1590,15 +1622,19 @@ local function bot_play(p, b, f)
   -- The row needs a safe way ahead. Two steps turn the glove.
   if not b.face then
     local dx, dz = bot_turn(x, y, z, b.dx, b.dz, BOT_REACH)
-    b.face, b.dx, b.dz = f + 3, dx or b.dx, dz or b.dz
     b.safe = dx ~= nil
+    if has and not dx then
+      dx, dz = bot_turn(x, y, z, b.dx, b.dz, BOT_BALL_REACH)
+    end
+    b.near = dx ~= nil
+    b.face, b.dx, b.dz = f + 3, dx or b.dx, dz or b.dz
   end
-  if f < b.face and b.safe then
+  if f < b.face and b.near then
     game.walk(p, x + b.dx * 200, z + b.dz * 200)
     return
   end
   b.face = nil
-  b.row = bot_row(P[p], has and BOT_BALL or BOT_ROWS, b.safe, function(dist)
+  b.row = bot_row(P[p], has and BOT_BALL or BOT_ROWS, b.safe, b.near, must, function(dist)
     for side = -1, 1 do
       local dx, dz = rotate(b.dx, b.dz, side * 0.3)
       if not bot_safe(x, y, z, dx, dz, dist) then
@@ -1608,7 +1644,11 @@ local function bot_play(p, b, f)
     return true
   end)
   if not b.row then
+    -- It walks on, to try again at another place.
     b.dx = nil
+    if b.last < f - BOT_IDLE // 2 then
+      b.last = f - BOT_IDLE // 2
+    end
     game.press(p)
     return
   end

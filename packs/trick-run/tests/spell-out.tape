@@ -66,7 +66,9 @@ run 80
 num tLetters1 == 4
 num tPhase == 4
 num tWinner == 0
-board 1 WINNER {0}
+# Each round pays the double jump in full.
+num tScore0 == 400
+board 1 {0} .... 100
 run 260
 num tPhase == 2
 num tLetters1 == 0
