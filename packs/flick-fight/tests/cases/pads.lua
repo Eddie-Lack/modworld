@@ -1,12 +1,17 @@
 -- MIXED: T1: how many of the five flicks lie on pads. T2: 1 when a taken pad lost its object. T3: 1 when the object
--- came back with the item.
+-- came back with the item. T4: how many different spawn points 16 gloves get that start together.
 TEND = 680
 TKEEP = 1
-T1, T2, T3 = 0, 0, 0
+T1, T2, T3, T4 = 0, 0, 0, 0
 local took
 function steps(t)
   if t == 0 then
-    local seen = {}
+    local seen, used = {}, {}
+    for p = 1, 16 do
+      local at = spawn_for(0, used)
+      if not seen[at] then T4 = T4 + 1 end
+      seen[at] = true
+    end
     for n = 1, #pads do
       if pads[n].flick and not seen[pads[n].flick] then
         seen[pads[n].flick] = true
