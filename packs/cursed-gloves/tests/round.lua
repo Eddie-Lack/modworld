@@ -6,7 +6,7 @@
 
 local T = {spots = {}, steps = {}, ready = 330, round = 4800, share = 4}
 tStep, tStepAt, tFail, tPressP, tPressB, tJoin, tSpots, tMark, tDone = 1, 0, 0, -1, 0, 0, 0, 0, 0
-tHeldZ = 0
+tHeldZ, tLate = 0, 0
 tReadyDefault, tRoundDefault, tOutDefault = ready_frames(), round_frames(), out_frames()
 tShareDefault, tSeerDefault = share(), seer_from()
 ready_frames = function() return T.ready end
@@ -16,6 +16,7 @@ END_FRAMES = 60
 HEX_FUSE, HEX_WARN = 80, 60
 
 local B_, L_, A_, Z_, R_, DR_ = 0x4000, 0x0020, 0x8000, 0x2000, 0x0010, 0x0100
+local SPARE_ = 0x0040
 local CAUSES = {SLAP = 1, SLAM = 2, BALL = 3, VENOM = 4, HEX = 5, FALL = 6, HAZARD = 7}
 
 local function num(v) return v and 1 or 0 end
@@ -214,6 +215,12 @@ U(function() return here[6] end, 900)
 W(5)
 D(function() tJoinRole, tJoinOut, tJoinWatch = num(role[6] ~= nil), num(game.out(6)), watched[6] or -1 end)
 mark() -- 6: the late joiner's screen
+-- The host takes a player's input in time only after it has missed some from that player. The late joiner holds a
+-- bit that is no button until its input comes in time, then presses it for 3 frames.
+P(function() return 6 end, SPARE_, 40)
+D(function() T.late, tLate = true, 0 end)
+P(function() return 6 end, SPARE_)
+D(function() T.late = nil end)
 -- The seer's WELL gives a slapped glove its points back.
 D(function() home(T.c); onto(T.c, T.t[4]) end)
 W(3)
@@ -378,6 +385,7 @@ function on_frame()
       end
     end
   end
+  if T.late then tLate = tLate | (game.buttons(6) or 0) end
   if T.pressEnd and f >= T.pressEnd then tPressP, tPressB, T.pressEnd = -1, 0, nil end
   local step = T.steps[tStep]
   if step and step(f) then
