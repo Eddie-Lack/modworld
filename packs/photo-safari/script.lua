@@ -905,6 +905,75 @@ local function viewOf(s, d)
   return {fx = hx * tc, fy = tn, fz = hz * tc, rx = hz, rz = -hx, ux = -hx * tn, uy = tc, uz = -hz * tn}
 end
 
+-- ---- The computer's players (the Debug menu's Bots). On the ride a bot turns its camera to the nearest creature
+-- and takes a picture when the creature is near the middle. It throws its item and whistles now and then. On the
+-- menu the first bot starts this level's ride, and after a ride the next open course.
+local botRode = false
+
+local function botRide(p, s, ex, ey, ez, v, f)
+  local bestD, bx, by
+  for k in pairs(creatures) do
+    local x, y, z, _, alive = game.enemy(k)
+    if x and alive then
+      local rx, ry, rz = x - ex, y - ey, z - ez
+      local d = rx * rx + ry * ry + rz * rz
+      if d < FAR * FAR and (not bestD or d < bestD) then
+        local fwd = rx * v.fx + ry * v.fy + rz * v.fz
+        local across, up = rx * v.rx + rz * v.rz, rx * v.ux + ry * v.uy + rz * v.uz
+        if fwd > 25 then
+          bestD, bx, by = d, across / fwd, up / fwd
+        else
+          bestD, bx, by = d, across < 0 and -1 or 1, 0
+        end
+      end
+    end
+  end
+  local buttons, sx, sy = 0, 0, 0
+  if bestD then
+    sx = math.floor(math.max(-80, math.min(80, bx * 300)))
+    sy = math.floor(math.max(-80, math.min(80, by * 300)))
+    if bx * bx + by * by < 0.02 then
+      buttons = Z
+      if (f + p * 7) % 60 == 0 then
+        buttons = Z | A
+      end
+    end
+  end
+  if buttons == 0 and (f + p * 60) % 240 == 0 then
+    buttons = B
+  elseif buttons == 0 and (f + p * 60) % 240 == 120 then
+    buttons = L
+  end
+  game.press(p, buttons, sx, sy)
+end
+
+local function botMenu(f)
+  local first = nil
+  for p = 0, 15 do
+    if players[p] and game.bot(p) then
+      first = first or p
+      if mode ~= "count" and mode ~= "ride" then
+        game.press(p)
+      end
+    end
+  end
+  if not first or going then
+    return
+  end
+  if mode == "report" then
+    botRode = true
+    game.press(first, (f - modeAt) % 12 == 6 and A or 0)
+  elseif mode == "album" then
+    game.press(first, (f - modeAt) % 12 == 6 and B or 0)
+  elseif mode == "menu" and f - modeAt >= 30 and (f - modeAt) % 8 == 0 then
+    local want = course or 1
+    if botRode or not course then
+      want = courseOpen(want % #COURSES + 1) and want % #COURSES + 1 or 1
+    end
+    game.press(first, sel == want and A or R)
+  end
+end
+
 local function ridePlayer(p, s, dist, f)
   local d = dist - s.seat * GAP
   local rx, ry, rz = railAt(d)
@@ -985,6 +1054,9 @@ local function ridePlayer(p, s, dist, f)
   game.place(p, rx, ry - SEAT, rz)
   game.camera(p, ex, ey, ez, ex + v.fx * 100, ey + v.fy * 100, ez + v.fz * 100)
   s.last = {rx, ry, rz}
+  if mode == "ride" and game.bot(p) then
+    botRide(p, s, ex, ey, ez, v, f)
+  end
   return flash
 end
 
@@ -1129,6 +1201,7 @@ function on_frame()
       end
     end
   end
+  botMenu(f)
   if going then
     -- game.pod_next is the only call that moves the players, and the host takes it only while a pod race is on.
     -- The race never starts: the players leave within a few frames.
