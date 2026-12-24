@@ -1,4 +1,4 @@
 format=1
 name=Three Dawns
-start=0
+start=1
 api=3
