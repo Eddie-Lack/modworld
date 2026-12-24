@@ -1293,6 +1293,74 @@ game.legend(2, "[B] SLAP")
 game.legend(3, "[R] NEXT FLICK")
 game.legend(4, "[A] JUMP")
 
+-- ---- The computer's players (the Debug menu's Bots). A bot looks at the nearest foe. Without a flick it walks to
+-- a pad that holds one. With a flick it walks up to the foe, shoots with Z and slaps with B from near.
+
+-- The yaw toward a way, to about a quarter of a degree. The script's Lua has no arctangent.
+local function yaw_of(dx, dz)
+  local ax, az = dx < 0 and -dx or dx, dz < 0 and -dz or dz
+  if ax + az < 0.001 then return 0 end
+  local t = ax < az and ax / az or az / ax
+  local a = t * (0.7853981634 + 0.273 * (1 - t))
+  if ax > az then a = PI / 2 - a end
+  if dz < 0 then a = PI - a end
+  if dx < 0 then a = -a end
+  if a > 3.14 then a = 3.14 elseif a < -3.14 then a = -3.14 end
+  return a
+end
+
+local function bot_frame()
+  local f = game.frame()
+  if phase ~= "play" then return end
+  for p = 0, 15 do
+    local s = S[p]
+    if here[p] and s and game.bot(p) and s.state == "alive" and not s.pending and not game.dying(p) then
+      local x, y, z = game.pos(p)
+      local q, qd, qx, qz
+      for o = 0, 15 do
+        if here[o] and foes(p, o) and can_be_hit(o) then
+          local ox, _, oz = game.pos(o)
+          local d = sqrt((ox - x) ^ 2 + (oz - z) ^ 2)
+          if not qd or d < qd then q, qd, qx, qz = o, d, ox, oz end
+        end
+      end
+      if q then game.aim(p, yaw_of(qx - x, qz - z), 0) end
+      local n = s.flick
+      local armed = n > 0 and n ~= MINE and (FLICK[n].clip == 0 or s.clip[n] + s.spare[n] > 0)
+      local tx, tz
+      if not armed or not q then
+        local best
+        for i = 1, #pads do
+          local pad = pads[i]
+          if f >= pad.readyAt and (pad.kind ~= "armor" or s.ar < ARMOR_MAX) then
+            local d = (pad.x - x) ^ 2 + (pad.z - z) ^ 2
+            if not best or d < best then tx, tz, best = pad.x, pad.z, d end
+          end
+        end
+      end
+      if not tx and q then tx, tz = qx, qz end
+      local buttons = 0
+      local tap = (f + p) % 4 < 2
+      if q and qd < SLAP_REACH - 12 and tap then
+        buttons = 0x4000
+      elseif q and armed and qd < FLICK[n].reach * 0.6 and (FLICK[n].hold or tap) then
+        buttons = 0x2000
+      elseif n > 0 and not armed and (f + p) % 40 == 0 then
+        buttons = 0x0010
+      end
+      if tx then
+        if armed and q and qd < 150 and qd >= SLAP_REACH - 12 then
+          -- Near the foe the bot walks around it.
+          tx, tz = x - (qz - z), z + (qx - x)
+        end
+        game.walk(p, tx, tz, buttons)
+      elseif buttons ~= 0 then
+        game.press(p, buttons)
+      end
+    end
+  end
+end
+
 function on_join(p)
   here[p] = true
   S[p] = new_state()
@@ -1336,6 +1404,7 @@ local ownZ = pcall(game.input, "no_z")
 function on_frame()
   local f = game.frame()
   game.first_person(opt_view() == 1 and "off" or "steady")
+  bot_frame()
   if ownZ then game.input("no_z") end
   if phase == "scan" then
     if not originX then

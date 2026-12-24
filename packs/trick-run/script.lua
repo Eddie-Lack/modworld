@@ -1040,6 +1040,44 @@ function on_session(key)
   L.dirty = true
 end
 
+-- ---- The computer's players (the Debug menu's Bots). A bot does two rows of moves in turn. Without the ball: a
+-- cartwheel, a double jump and a fist slam. At the ball: a lob with a run under it, a dribble and a slap in the air.
+local function bot_frame(f)
+  for _, p in ipairs(players()) do
+    if game.bot(p) then
+      local buttons = 0
+      local t = (f + p * 17) % 120
+      local with_ball = ((f + p * 17) // 120 + p) % 2 == 1
+      local run = (L.phase == "run" or L.phase == "overtime") and not game.dying(p)
+      if not run then
+        game.press(p)
+      elseif with_ball then
+        local x, _, z = game.pos(p)
+        local bx, _, bz = game.ball_pos(p)
+        if game.has_ball(p) then
+          if t < 2 or (t >= 50 and t < 52) then
+            buttons = t < 2 and 0x8000 or 0x4000
+          elseif t >= 56 and t < 62 then
+            buttons = 0x8000
+          end
+        end
+        if bx and (bx - x) ^ 2 + (bz - z) ^ 2 > 100 then
+          game.walk(p, bx, bz, buttons)
+        else
+          game.press(p, buttons)
+        end
+      else
+        if t < 2 or (t >= 48 and t < 50) then
+          buttons = 0x2000
+        elseif (t >= 34 and t < 36) or (t >= 42 and t < 44) then
+          buttons = 0x8000
+        end
+        game.press(p, buttons)
+      end
+    end
+  end
+end
+
 function on_frame()
   local f = game.frame()
   local list = players()
@@ -1055,6 +1093,7 @@ function on_frame()
       P[p] = new_player()
     end
   end
+  bot_frame(f)
   if L.phase == "wait" then
     if #list > 0 then
       start_ready(false)

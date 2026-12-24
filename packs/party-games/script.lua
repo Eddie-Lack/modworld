@@ -1103,6 +1103,163 @@ games[12] = {
   end,
 }
 
+-- ---- The computer's players (the Debug menu's Bots): what a bot does in each minigame. A bot makes a mistake now
+-- and then, by its number and the round.
+
+local function bot_nearest(p, list)
+  local best, bx, bz
+  for _, q in ipairs(list) do
+    if q ~= p and P[q] then
+      local d = (P[q].x - P[p].x) ^ 2 + (P[q].z - P[p].z) ^ 2
+      if not best or d < best then
+        best, bx, bz = d, P[q].x, P[q].z
+      end
+    end
+  end
+  return bx, bz, best
+end
+
+-- Away from a place, and back toward the ring's middle the farther out the glove is.
+local function bot_flee(p, x, z)
+  if not x then
+    game.walk(p, CX, CZ)
+    return
+  end
+  local dx, dz = P[p].x - x, P[p].z - z
+  local d = math.sqrt(dx * dx + dz * dz) + 0.01
+  local pull = 2.2 * dist_mid(p) / RADIUS
+  dx, dz = dx / d + (CX - P[p].x) / RADIUS * pull, dz / d + (CZ - P[p].z) / RADIUS * pull
+  game.walk(p, P[p].x + dx * 100, P[p].z + dz * 100)
+end
+
+local function bot_hunter(p, count)
+  local best, bx, bz
+  for k = 0, count - 1 do
+    local hx, _, hz = game.hunter_pos(k)
+    if hx then
+      local d = (hx - P[p].x) ^ 2 + (hz - P[p].z) ^ 2
+      if not best or d < best then
+        best, bx, bz = d, hx, hz
+      end
+    end
+  end
+  return bx, bz
+end
+
+local function bot_mash(p)
+  game.press(p, (f + p) % (2 + p % 2) == 0 and A or 0)
+end
+
+local bot = {
+  [1] = function(p)
+    local x, z = bot_nearest(p, alive_list())
+    if x and dist_mid(p) < 170 then
+      game.walk(p, x, z)
+    else
+      game.walk(p, CX, CZ)
+    end
+  end,
+  [2] = function(p)
+    local buttons = 0
+    if S.state == "call" and S.answer[p] == nil and (f + p) % 4 == 0 then
+      local wrong = (S.calls * 7 + p * 5 + round) % 13 == 0
+      buttons = ((S.want == 1) ~= wrong) and A or B
+    end
+    game.press(p, buttons)
+  end,
+  [3] = function(p)
+    local x, z = CX, CZ
+    if S.state ~= "rest" and S.pad > 0 then
+      x, z = pad_place(S.pad)
+      -- A slow start, later with each call for some bots.
+      if S.state == "call" and S.until_ - f > 50 - (p % 3) * S.calls then
+        x, z = CX, CZ
+      end
+    end
+    if (P[p].x - x) ^ 2 + (P[p].z - z) ^ 2 > 15 * 15 then
+      game.walk(p, x, z)
+    else
+      game.press(p)
+    end
+  end,
+  [4] = function(p)
+    local d = S.hit - f
+    game.press(p, (d <= 7 + p % 2 and d >= 3) and A or 0)
+  end,
+  [5] = function(p)
+    local buttons = 0
+    if S.who == p and S.pause <= f and S.until_ - f == 70 - p * 3 then
+      buttons = row_left() % 3 == 2 and B or A
+    end
+    game.press(p, buttons)
+  end,
+  [6] = function(p)
+    local late = S.state == "warn" and (p + round) % 5 == 0 and S.until_ - f > 2
+    if not S.safe[p] and (S.state == "go" or late) then
+      game.walk(p, P[p].x, RUN_TO - 60)
+    else
+      game.press(p)
+    end
+  end,
+  [7] = function(p)
+    bot_flee(p, bot_hunter(p, S.hunters))
+  end,
+  [8] = function(p)
+    local buttons = 0
+    if S.state == "input" and not S.failed[p] and S.done[p] and S.done[p] < #S.seq and (f + p) % 6 == 0 then
+      local key = S.seq[S.done[p] + 1]
+      if #S.seq > 5 + (p + round) % 5 then
+        key = key % 3 + 1
+      end
+      buttons = KEYS[key][2]
+    end
+    game.press(p, buttons)
+  end,
+  [9] = function(p)
+    local list = alive_list()
+    if (S.big[p] or 0) > f then
+      local x, z = bot_nearest(p, list)
+      game.walk(p, x or CX, z or CZ)
+      return
+    end
+    for _, q in ipairs(list) do
+      if (S.big[q] or 0) > f then
+        bot_flee(p, P[q].x, P[q].z)
+        return
+      end
+    end
+    if dist_mid(p) > 20 then
+      game.walk(p, CX, CZ)
+    else
+      game.press(p)
+    end
+  end,
+  [10] = function(p)
+    if p == S.giant then
+      local x, z = bot_nearest(p, alive_list())
+      game.walk(p, x or CX, z or CZ)
+    elseif P[S.giant] then
+      bot_flee(p, P[S.giant].x, P[S.giant].z)
+    end
+  end,
+  [11] = bot_mash,
+  [12] = function(p)
+    if S.state == "load" then
+      bot_mash(p)
+    else
+      game.press(p)
+    end
+  end,
+}
+
+local function bot_frame()
+  for _, p in ipairs(alive_list()) do
+    if game.bot(p) and P[p] and not pending[p] then
+      bot[mgNumber](p)
+    end
+  end
+end
+
 -- The sets: all, then one for each of the three party games that the minigames' ideas come from.
 local SETS = {{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}, {1, 2, 3, 11}, {4, 5, 6, 12}, {7, 8, 9, 10}}
 
@@ -1451,6 +1608,9 @@ function on_frame()
       end
     end
     mg.tick(f - playAt)
+    if phase == "play" then
+      bot_frame()
+    end
     if phase == "play" then
       settle()
     end
