@@ -244,6 +244,9 @@ end
 local function give_charm(c)
   if not has_charm(c) then
     give(KEEP, 3 + c)
+    if val(WORN) == 0 then
+      set(WORN, c)
+    end
     show_all("CHARM: " .. CHARMS[c], 100)
     sound(-1, "life")
   end
@@ -696,6 +699,7 @@ local STALKER = {
   again = 200,   -- frames from its touch until it starts again
   near = 500,    -- how far from every player it starts at least
   safe = 60,     -- frames without harm after a death and after its start
+  menu = 40,     -- frames without harm after the player's menu closes
   flash = 12,    -- frames of the red flash after its touch
 }
 local stalkerNext = STALKER.after  -- the frame from which it may start
@@ -825,6 +829,8 @@ local function world_frame(e, half)
   for _, p in ipairs(list) do
     if game.dying(p) then
       safe[p] = now + STALKER.safe
+    elseif p == owner then
+      safe[p] = math.max(safe[p] or 0, now + STALKER.menu)
     end
   end
   if wantStalker and not stalker and now >= stalkerNext and now % 10 == 0 then
@@ -1212,15 +1218,22 @@ local function jump_button(w)
   return w.double and w.jump >= 8 and w.jump < 11 and 0 or A_BUTTON
 end
 
-local function drop_way(w, failed)
+local function drop_way(w, failed, stuck)
   if failed and w.way and w.way[w.at] then
-    -- What stops a glove at one cell, a wall mostly, is likely to stop it beside that cell too.
+    -- What stops a glove at one cell, a wall mostly, is likely to stop it beside that cell too. The second time in a row
+    -- at about the same place, all cells around it count as bad.
     local at = w.way[w.at]
-    for i = cellI[at] - 1, cellI[at] + 1 do
-      for j = cellJ[at] - 1, cellJ[at] + 1 do
+    local ci, cj = cellI[at], cellJ[at]
+    local again = stuck and w.stuckI and math.abs(w.stuckI - ci) <= 4 and math.abs(w.stuckJ - cj) <= 4
+    if stuck then
+      w.stuckI, w.stuckJ = ci, cj
+    end
+    local reach = again and 3 or 1
+    for i = ci - reach, ci + reach do
+      for j = cj - reach, cj + reach do
         local k = cell_on(i, j, cellY[at])
         if k then
-          bad[k] = (bad[k] or 0) + (k == at and 2 or 1)
+          bad[k] = (bad[k] or 0) + (again and 3 or k == at and 2 or 1)
         end
       end
     end
@@ -1329,7 +1342,7 @@ local function walk_bot(p)
   else
     w.since = w.since + 1
     if w.since > 90 then
-      drop_way(w, true)
+      drop_way(w, true, true)
       game.press(p)
       return
     end
@@ -1383,8 +1396,6 @@ local function bot_plan(e, half)
     return "BANK"
   elseif has(CYCLE, LANTERN_BIT) and not has_charm(CALM) then
     return "LANTERN"
-  elseif botRow <= 3 and val(KEEP) >> 4 ~= 0 then
-    return "CHARM"
   elseif crystal_count() >= crystals_needed() then
     return last_hours(e) and "TOWER" or "SKIP"
   end

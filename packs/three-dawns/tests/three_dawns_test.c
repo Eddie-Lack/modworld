@@ -212,6 +212,7 @@ static const char extra[] =
     "    if c == 600 and markGarib then game.place(0, markX, markY, markZ) end\n"
     "    if c == 700 and prowler then on_enemy_death(prowler, 0) end\n"
     "    if c == 800 then local x, y, z = game.hunter_pos(0); safe[0] = nil; game.place(0, x, y, z) end\n"
+    "    if c == 810 then stalkerNext = 0 end\n"
     "    if c == 900 then give(CYCLE, 0) end\n"
     "  end\n"
     "  testFrame()\n"
@@ -354,6 +355,8 @@ int main(int argc, char **argv) {
     snprintf(text, sizeof text, "BANK: the bank %.0f, the purse %.0f, keep %.0f with the charm LUCK", value("tBank"),
              value("tPurse"), value("tKeep"));
     check(value("tBank") == 70 && value("tPurse") == 0 && value("tKeep") == 1 + 128, text);
+    snprintf(text, sizeof text, "the first charm is worn at once: %.0f", value("tWorn"));
+    check(value("tWorn") == 4, text);
 
     command(300);
     menu(0, 2, 0);
@@ -378,13 +381,22 @@ int main(int argc, char **argv) {
     snprintf(text, sizeof text, "the stalker starts %.0f from the nearest player; player 0 has %.0f hearts", value("tFar"),
              value("tHealth"));
     check(value("tFar") >= 450 && value("tHealth") == 3, text);
+    tap(L_BUTTON);
+    command(800);
+    snprintf(text, sizeof text, "the stalker takes no heart from a player in the menu (%.0f left) and ends (%.0f)",
+             value("tHealth"), value("tStalker"));
+    check(on_screen("DAWN") && value("tHealth") == 3 && value("tStalker") == 0, text);
+    tap(L_BUTTON);
+    command(810);
+    check(value("tStalker") == 1, "the stalker is back");
     command(800);
     snprintf(text, sizeof text, "the stalker's touch takes one heart (%.0f left) and ends it (%.0f, back in %.0f frames)",
              value("tHealth"), value("tStalker"), value("tAway"));
     check(value("tHealth") == 2 && value("tStalker") == 0 && value("tAway") > 0, text);
     command(600);
-    snprintf(text, sizeof text, "the blue garib taken at night gives the charm SWIFT: keep %.0f", value("tKeep"));
-    check(value("tKeep") == 129 + 16, text);
+    snprintf(text, sizeof text, "the blue garib taken at night gives the charm SWIFT: keep %.0f; worn stays %.0f", value("tKeep"),
+             value("tWorn"));
+    check(value("tKeep") == 129 + 16 && value("tWorn") == 4, text);
     run(300);
     check(in_town(), "the path's end with the crystal held leads to the town");
 
