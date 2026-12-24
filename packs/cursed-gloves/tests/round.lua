@@ -6,6 +6,7 @@
 
 local T = {spots = {}, steps = {}, ready = 330, round = 4800, share = 4}
 tStep, tStepAt, tFail, tPressP, tPressB, tJoin, tSpots, tMark, tDone = 1, 0, 0, -1, 0, 0, 0, 0, 0
+tHeldZ = 0
 tReadyDefault, tRoundDefault, tOutDefault = ready_frames(), round_frames(), out_frames()
 tShareDefault, tSeerDefault = share(), seer_from()
 ready_frames = function() return T.ready end
@@ -14,7 +15,7 @@ share = function() return T.share end
 END_FRAMES = 60
 HEX_FUSE, HEX_WARN = 80, 60
 
-local B_, L_, A_, Z_, DR_ = 0x4000, 0x0020, 0x8000, 0x2000, 0x0100
+local B_, L_, A_, Z_, R_, DR_ = 0x4000, 0x0020, 0x8000, 0x2000, 0x0010, 0x0100
 local CAUSES = {SLAP = 1, SLAM = 2, BALL = 3, VENOM = 4, HEX = 5, FALL = 6, HAZARD = 7}
 
 local function num(v) return v and 1 or 0 end
@@ -79,10 +80,10 @@ local function S(fn) T.steps[#T.steps + 1] = fn end
 local function W(n) S(function(f) return f - tStepAt >= n end) end
 local function D(fn) S(function() fn(); return true end) end
 local function mark() D(function() tMark = tMark + 1 end) end
--- The player that who() names presses a button for 3 frames.
-local function P(who, b)
-  D(function() tPressP, tPressB, T.pressEnd = who(), b, game.frame() + 3 end)
-  W(8)
+-- The player that who() names presses a button for 3 frames, or for n.
+local function P(who, b, n)
+  D(function() tPressP, tPressB, T.pressEnd = who(), b, game.frame() + (n or 3) end)
+  W((n or 3) + 5)
 end
 -- Waits for a condition. A wait that takes too long fails the test at this step.
 local function U(cond, limit)
@@ -268,12 +269,13 @@ P(a, B_)
 D(function() tFriendPoints, tFriendLost = points[T.v], trustLost[T.a]; home(T.a) end)
 -- The pouch of the cursed: VANISH, then FROG on the nearest glove.
 D(function() onto(T.t[3], T.c) end)
-P(c, L_)
-P(c, DR_)
-P(c, DR_)
+P(c, Z_, 14)
+D(function() tHeldZ = pouch[T.c] or 0 end)
+P(c, R_)
+P(c, R_)
 P(c, A_)
 D(function() tVanishCharms = charms[T.c] end)
-P(c, DR_)
+P(c, R_)
 P(c, A_)
 D(function() tFrogCharms = charms[T.c] end)
 P(c, B_)

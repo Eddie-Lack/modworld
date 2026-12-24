@@ -427,6 +427,7 @@ int main(int argc, char **argv) {
               num("tRadarShown") == num("tRadarWant") && num("tRadarShown") >= 0 && num("tRadarCharms") == 0 &&
               all_show(s, "RADAR "),
           text);
+    check(num("tHeldZ") == 1, "Z held opens the pouch, and R picks in it");
     if (!ok)
         return 1;
 
