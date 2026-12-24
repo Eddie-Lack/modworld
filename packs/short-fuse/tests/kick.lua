@@ -1,9 +1,9 @@
--- A glove that walks into a bomb kicks it. The bomb slides until a glove or the arena's edge stops it.
+-- A glove that walks into a bomb kicks it. The bomb slides until a glove or the end of the floor stops it.
 -- input 0 122 123 4000
 -- input 0 172 173 4000
 local walk = nil
 drive(function(f)
-  if f == 112 then P[0].cap = 2 end
+  if f == 112 then P[0].cap, P[1].hearts = 2, 1 end
   if f == 118 then
     put(0, 100, 60)
     put(1, 160, 60)
@@ -18,7 +18,7 @@ drive(function(f)
     game.place(0, walk, floorY + 10, 60)
   end
   if f == 140 then put(0, -100, -60) end
-  -- The second bomb: nothing is in its way, so the edge stops it.
+  -- The second bomb: nothing is in its way, so the wall stops it.
   if f == 168 then put(0, 0, 100) end
   if f == 176 then
     put(0, -40, 100)
@@ -36,11 +36,10 @@ end, function(f)
     check(sf_kicks == 1, "the walk kicked the bomb once")
     check(b.state == REST and b.x > 125 and b.x < 150, "player 1 stopped it")
   end
-  if f == 180 then check(P[1].alive == false and P[0].alive, "the kicked bomb put player 1 out") end
-  if f == 199 then
+  if f == 180 then check(P[1].alive and P[1].hearts == 0 and P[0].alive, "the kicked bomb took player 1's heart") end
+  if f == 216 then
     local b = bombs[1]
     check(sf_kicks == 2 and b and b.state == REST, "the second bomb was kicked and came to rest")
-    local d = b and ((b.x - arena.x) ^ 2 + (b.z - arena.z) ^ 2) ^ 0.5 or 0
-    check(d > arena.r - 12 and d < arena.r - 8, "the arena's edge stopped it")
+    check(b and open(b.x, b.y, b.z) and not open(b.x + 24, b.y, b.z), "the wall stopped it")
   end
 end)

@@ -16,7 +16,7 @@ end, function(f)
   if f == 168 then check(sf_blasts == 0, "no blast before the first fuse ends") end
   if f == 185 then
     check(sf_blasts == 2 and sf_chains == 1 and #bombs == 0, "both went off, the second in a chain")
-    check(second - first <= 3 and second < 180, "the second went off just after the first, before its own fuse ended")
+    check(second - first <= 5 and second < 180, "the second went off just after the first, before its own fuse ended")
     check(P[0].alive and P[1].alive, "both players were away and are in")
   end
 end)
