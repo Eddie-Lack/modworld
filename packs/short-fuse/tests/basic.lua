@@ -1,5 +1,5 @@
 -- A round of two: a bomb is laid, burns for its fuse, and its blast puts the glove beside it out. The round ends,
--- and the winner's win goes to the session's values.
+-- the winner's win goes to the session's values, and the next arena follows.
 -- input 0 122 123 4000
 drive(function(f)
   if f == 118 then
@@ -7,6 +7,8 @@ drive(function(f)
     put(1, 135, 60)
   end
   if f == 135 then put(0, -100, -60) end
+  -- As in a match, where the lobby counted this arena.
+  if f == 140 then game.add_session(5, 1) end
 end, function(f)
   if f == 109 then
     check(phase == "intro" and P[0] and P[1] and P[0].alive and P[1].alive, "both players are in at the start")
@@ -33,5 +35,5 @@ end, function(f)
     check(game.session(0) == 1 and wins(0) == 1 and wins(1) == 0 and game.session(6) == 1, "the session has the win")
     check(#freeSmall == SMALLS and #freeBig == BIGS and #freeShard == SHARDS, "every enemy is back in the pool")
   end
-  if phase == "over" and f == overAt + 81 then check(leaving == LOBBY, "the script asks for the lobby") end
+  if phase == "over" and f == overAt + 81 then check(leaving == ARENAS[2].level, "the script asks for the next arena") end
 end)

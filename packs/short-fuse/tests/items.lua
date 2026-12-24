@@ -1,5 +1,5 @@
 -- The items: each gives its effect, a blast burns an item, a heart takes one hit, a curse passes on a touch, and a
--- remote bomb waits for R.
+-- remote bomb waits for R and then burns for a moment.
 -- input 0 172 173 4000
 -- input 0 232 233 4000
 -- input 0 262 263 0010
@@ -62,5 +62,8 @@ end, function(f)
     check(#bombs == 1 and bombs[1].remote and bombs[1].fuse > 0, "the remote bomb waits")
     P[1].curse = nil
   end
-  if f == 268 then check(#bombs == 0 and sf_blasts == 2, "R set it off") end
+  if f == 270 then
+    check(#bombs == 1 and bombs[1].lit and bombs[1].marks and sf_blasts == 1, "R lights it, and marks show its blast")
+  end
+  if f == 285 then check(#bombs == 0 and sf_blasts == 2, "it goes off a moment later") end
 end)

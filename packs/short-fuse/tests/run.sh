@@ -38,7 +38,7 @@ run basic 18 2 270
 run chain 18 2 190
 run kick 18 2 225
 run throw 18 2 225
-run items 18 2 280
+run items 18 2 290
 run teams 18 4 320
 run cpu 23 1 350
 run ring 18 2 200 place

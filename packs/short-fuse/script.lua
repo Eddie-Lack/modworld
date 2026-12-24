@@ -1,8 +1,10 @@
 -- Short Fuse: arena battles with timed bombs. The last glove standing wins a round, and a match is several rounds.
 -- docs/design.md has the rules and the reasons. Times are in frames, 20 to a second.
 --
--- The session starts in the lobby (the canvas, level 38). Each round plays in an arena, and the players come back
--- to the lobby between rounds. The wins are kept in the session's values, which last from level to level.
+-- The session starts in the lobby (the canvas, level 38). Each round plays in an arena, and the next arena follows
+-- it. The players come back to the lobby when the match is over. They also pass through it when the next arena is the
+-- same one, because the game sends nobody to the level they are in. The wins are kept in the session's values, which
+-- last from level to level.
 
 local LOBBY = 38
 -- The arenas: a boss arena without its boss, the middle of its play circle and the circle's radius. The starts, the
@@ -45,6 +47,7 @@ local BLAST_TIME = 6    -- how long a blast burns
 local GROW = 3          -- the frames in which it grows to its radius
 local MARK = 10         -- the last frames of a fuse, in which shards mark the blast's radius
 local MARKS = 4         -- the shards of a mark
+local LIT = 15          -- the frames that a remote bomb burns once its button is pressed
 local BASE_BLAST = 60   -- a first bomb's blast radius
 local FIRE_STEP = 14    -- what each FIRE adds to it
 local REACH = 34        -- how near a bomb must be to lift it
@@ -57,6 +60,7 @@ local GONE = 20         -- how long a glove that is out stays in sight
 local SEA_TIME = 40     -- how long a glove can stay in the sea
 local DEATH_TIME = 1200 -- how long sudden death goes on before the round is a draw
 local NOTES = 300       -- the frame at which the game's notes of who went to which level are gone
+local NEAR = 48         -- a computer glove that is nearer to its target jumps back
 local CURSE_TIME = 240
 local HAUNT_WAIT = 120
 
@@ -102,8 +106,16 @@ end
 
 local function sqrt(v) return v ^ 0.5 end
 
--- ---- Leaving a level. A script can move the players only while a race runs (game.pod_next), so the script starts
--- one for the few frames the move takes, with every screen black.
+-- The game's effects and sounds. An older game has none.
+local function effect(kind, x, y, z)
+  if game.effect then game.effect(kind, x, y, z) end
+end
+local function sound(p, kind)
+  if game.sound then game.sound(p, kind) end
+end
+
+-- ---- Leaving a level. An older game has no game.to_level and moves the players only while a race runs
+-- (game.pod_next). There the script starts a race for the few frames that the move takes, with every screen black.
 local leaving = nil
 local leaveFrames = 0
 local function leave(to)
@@ -114,7 +126,11 @@ local function leave(to)
 end
 local function leaveStep()
   leaveFrames = leaveFrames + 1
-  if leaveFrames <= 60 then
+  if game.to_level then
+    game.to_level(leaving)
+    -- When the move doesn't come, the level goes on and asks again later.
+    if leaveFrames > 100 then leaving = nil end
+  elseif leaveFrames <= 60 then
     for p = 0, 15 do
       if game.has_player(p) then game.blind(p, true) end
     end
@@ -130,7 +146,19 @@ local function leaveStep()
   end
 end
 
--- ---- The board's standings: a line for each player or team with wins, two to a line when there are many.
+-- Asks for the level of the next round.
+local function nextArena()
+  local pick = optArena()
+  local a = pick > 0 and ARENAS[pick] or ARENAS[game.session(5) % #ARENAS + 1]
+  if a.level == level then
+    leave(LOBBY)
+  else
+    game.add_session(5, 1)
+    leave(a.level)
+  end
+end
+
+-- ---- The board's standings: a line for each player or team with wins, two or three to a line when there are many.
 local function standings(first)
   local parts = {}
   if optTeams() then
@@ -143,7 +171,7 @@ local function standings(first)
     if cpuCount() > 0 then parts[#parts + 1] = "CPU " .. wins(CPU) end
   end
   local line = first
-  local per = #parts > 6 and 3 or 1
+  local per = #parts > 8 and 3 or #parts > 4 and 2 or 1
   for i = 1, #parts, per do
     local text = parts[i]
     for j = i + 1, math.min(i + per - 1, #parts) do text = text .. "  " .. parts[j] end
@@ -179,7 +207,7 @@ local function lobbyFrame()
   end
   if game.frame() % 5 ~= 0 then return end
   for p = 0, 15 do
-    if game.has_player(p) then game.legend_show(p, n <= 8) end
+    if game.has_player(p) then game.legend_show(p, n <= 8 and game.session(0) == 0) end
   end
   local champ = champion()
   game.board(1, "SHORT FUSE")
@@ -192,7 +220,22 @@ local function lobbyFrame()
   else
     game.board(2, "FIRST TO " .. optWins())
   end
-  standings(3)
+  -- The champion stands at the top, too, where the game can show a name there. The board has no room for the standings
+  -- of many players beside the game's notes.
+  game.hud_clear()
+  if champ and (game.effect or optTeams() or champ >= CPU) then
+    game.hud_text(-1, 160, 24, "CHAMPION " .. slotName(champ), 0xFFFFC8, 2)
+    game.board(2, "")
+  end
+  -- The players arrive one after another. The count shows when one is alone for a second.
+  if not champ and n + cpuCount() < 2 and lobbyWait >= 20 then
+    game.board(3, "PLAYERS " .. n .. "/2")
+    for k = 4, 8 do game.board(k, "") end
+  elseif champ and n > 4 and game.frame() < NOTES then
+    for k = 3, 8 do game.board(k, "") end
+  else
+    standings(3)
+  end
   lobbyWait = lobbyWait + 5
   if champ then
     -- The match is over. Show the champion, then take the wins back to 0 for the next match.
@@ -208,17 +251,11 @@ local function lobbyFrame()
   end
   lobbyReset = false
   if n + cpuCount() < 2 then
-    game.board(8, "PLAYERS " .. n .. "/2")
     if lobbyWait > 60 then lobbyWait = 60 end
-  else
-    game.board(8, "")
   end
-  if lobbyWait >= 100 and not lobbyAsked then
+  if lobbyWait >= (game.session(0) > 0 and 40 or 100) and not lobbyAsked then
     lobbyAsked = true
-    local pick = optArena()
-    local a = pick > 0 and ARENAS[pick] or ARENAS[game.session(5) % #ARENAS + 1]
-    game.add_session(5, 1)
-    leave(a.level)
+    nextArena()
   end
 end
 
@@ -304,6 +341,7 @@ local function newPlayer(p, alive)
     alive = alive, cap = 1, fire = 0, speed = 0, remote = false, power = false, hearts = optHearts(),
     held = nil, safe = 0, stun = 0, curse = nil, curseT = 0, fx = 0, fz = 0, lx = x, lz = z, vx = 0, vz = 0,
     btn = 0xFFFF, watch = nil, haunt = 0, kills = 0, flash = 0, gone = 0, sea = 0, star = nil,
+    beat = 0,
   }
   return P[p]
 end
@@ -322,7 +360,8 @@ local function blastRadius(b)
   return r * (1 + 0.3 * b.pumps)
 end
 
--- Shards. A blast's shards come first: when none is free, a mark or a stunned glove gives its own back.
+-- Shards. They are a blast's edge in an older game, the marks of a bomb that is about to go off, and the sign of a
+-- stunned glove. When none is free, a mark or a stunned glove gives its own to a blast.
 local function unmark(b)
   if b.marks then
     for _, id in ipairs(b.marks) do release(id) end
@@ -337,6 +376,7 @@ local function unstar(pl)
 end
 local function blastShards(b)
   unmark(b)
+  if game.effect then return {} end
   for _, o in ipairs(bombs) do
     if #freeShard < 6 then unmark(o) end
   end
@@ -423,6 +463,8 @@ local function eliminate(p, by)
   game.set_out(p, true)
   game.boost(p)
   pl.gone = GONE
+  pl.by = by
+  sound(p, "bad")
   lines = true
   if by and by ~= p and P[by] then P[by].kills = P[by].kills + 1 end
   -- The items the glove had fall round it, three at most.
@@ -466,8 +508,10 @@ local function explode(b, chained)
   if b.state == FREE then return end
   if b.state == HELD and P[b.holder] then P[b.holder].held = nil end
   b.state = FREE
-  local blast = {x = b.x, y = b.y, z = b.z, r = blastRadius(b), t = 0, owner = b.owner, shards = blastShards(b)}
+  local blast = {x = b.x, y = b.y, z = b.z, r = blastRadius(b), t = 0, owner = b.owner, by = b.mover or b.owner,
+    shards = blastShards(b)}
   blasts[#blasts + 1] = blast
+  effect("explosion", b.x, b.y + 6, b.z)
   for p, pl in pairs(P) do
     local x, _, z = game.pos(p)
     if x and (x - b.x) ^ 2 + (z - b.z) ^ 2 < (blast.r * 2.5) ^ 2 then pl.flash = 2 end
@@ -485,10 +529,19 @@ local function stun(p)
   pl.star = take(freeShard)
   sf_stuns = sf_stuns + 1
   game.freeze(p, true)
+  local x, y, z = game.pos(p)
+  effect("stars", x, y + 20, z)
   if pl.held then
     pl.held.state = REST
     pl.held = nil
   end
+end
+
+-- The button of a remote bomb starts the last frames of its fuse.
+local function light(b)
+  b.remote = false
+  b.fuse = LIT
+  b.lit = true
 end
 
 -- Keeps a place inside the arena's circle. Gives the new place and true when it was outside.
@@ -503,6 +556,7 @@ end
 local function giveItem(p, pl, kind)
   sf_items = sf_items + 1
   game.show(p, ITEMS[kind].label, 30)
+  sound(p, kind == CURSE and "bad" or "pickup")
   if kind == BOMB_UP then
     pl.cap = math.min(pl.cap + 1, 4)
   elseif kind == FIRE_UP then
@@ -602,7 +656,7 @@ local function playerFrame(p, pl)
       local v = 11 - 1.5 * held.pumps
       held.state = FLYING
       held.vx, held.vy, held.vz = pl.fx * v + pl.vx * 0.5, 9, pl.fz * v + pl.vz * 0.5
-      held.thrower = p
+      held.thrower, held.mover = p, p
       held.struck = false
       held.bounced = false
       if held.fuse < 16 then held.fuse = 16 end
@@ -641,7 +695,7 @@ local function playerFrame(p, pl)
 
   if remote or pressed & L ~= 0 then
     for _, b in ipairs(bombs) do
-      if b.owner == p and b.remote and b.state == REST then b.fuse = 0 end
+      if b.owner == p and b.remote and b.state == REST then light(b) end
     end
   end
 
@@ -669,7 +723,10 @@ local function ghostFrame(p, pl)
   pl.btn = now
   if pl.haunt > 0 then pl.haunt = pl.haunt - 1 end
   local target = pl.watch
-  if target == nil or P[target] == nil or not P[target].alive or pressed & (L | R) ~= 0 then
+  local seen = target and P[target]
+  -- When the watched glove goes out, the view stays on it for a moment, and longer when nobody is left to watch.
+  local stay = seen and not seen.alive and (seen.gone > 0 or phase == "over" and not roundWinner)
+  if pressed & (L | R) ~= 0 and phase == "play" or not stay and (seen == nil or not seen.alive) then
     local step = pressed & L ~= 0 and -1 or 1
     local q = target or p
     target = nil
@@ -681,14 +738,23 @@ local function ghostFrame(p, pl)
       end
     end
     pl.watch = target
-    if target then game.watch(p, target) else game.watch(p) end
-  elseif pl.watching ~= target then
-    game.watch(p, target)
   end
-  pl.watching = target
-  -- The game doesn't draw the glove of a player who watches, but it draws their name and their shadow. High over the
-  -- arena they are out of every picture.
-  if target then game.place(p, arena.x, floorY + 1500, arena.z) end
+  if pl.watching ~= target then
+    if target then game.watch(p, target) else game.watch(p) end
+    if game.hide_name then game.hide_name(p, target ~= nil) end
+    pl.watching = target
+  end
+  -- The game doesn't draw the glove of a player who watches, but it draws their name and their shadow. With the name
+  -- hidden, the glove goes along with the one it watches: a line between two gloves (teamLines) ends in the picture
+  -- where the watcher's own glove is. An older game can't hide one name. There the glove is high over the arena, out
+  -- of every picture.
+  if target then
+    if game.hide_name then
+      game.place(p, game.pos(target))
+    else
+      game.place(p, arena.x, floorY + 1500, arena.z)
+    end
+  end
   if target and pressed & B ~= 0 and pl.haunt == 0 and phase == "play" then
     if not optTeams() or slotOf(target) ~= slotOf(p) then
       local a = game.random() * 6.2831853
@@ -699,12 +765,23 @@ local function ghostFrame(p, pl)
 end
 
 -- ---- A computer glove: one of the game's hunters. It chases the nearest player by itself. The script lays its
--- bombs: one when a player is near, then it stands for a moment. No computer glove's blast hurts a computer glove.
+-- bombs: one when a player is near, then it stands for a moment. A computer glove that is too near its target jumps
+-- back. No computer glove's blast hurts a computer glove.
 local function cpuFrame(k, c)
   local x, y, z = game.hunter_pos(k)
   if x == nil then return end
   if c.cool > 0 then c.cool = c.cool - 1 end
   if c.shove > 0 then c.shove = c.shove - 1 end
+  if c.stand > 0 then c.stand = c.stand - 1 end
+  if c.hop > 0 then
+    -- The jump back: 8 frames in an arc.
+    c.hop = c.hop - 1
+    local nx, nz = x + c.hx, z + c.hz
+    if not open(nx, floorY + 30, nz) then nx, nz = x, z end
+    local g = ground(nx, y, nz) or floorY
+    game.hunter(k, 3, nx, g + c.hop * (8 - c.hop) * 0.9, nz, c.hop > 0 and 1 or 10)
+    return
+  end
   local touched = game.hunter_touch(k)
   if touched and P[touched] and P[touched].alive and c.shove == 0 then
     local px, _, pz = game.pos(touched)
@@ -715,13 +792,30 @@ local function cpuFrame(k, c)
     c.shove = 30
   end
   local target = game.hunter_target(k)
-  if target == nil or P[target] == nil or not P[target].alive or c.cool > 0 then return end
+  if target == nil or P[target] == nil or not P[target].alive then return end
   local px, _, pz = game.pos(target)
-  if (px - x) ^ 2 + (pz - z) ^ 2 < 75 * 75 and out(nil, CPU + k) < 1 then
+  local d2 = (px - x) ^ 2 + (pz - z) ^ 2
+  if c.cool == 0 and d2 < 75 * 75 and out(nil, CPU + k) < 1 then
     local g = ground(x, y, z)
     if g and newBomb(CPU + k, x, g + 9, z, REST) then
       c.cool = 100
+      c.stand = 30
       game.hunter(k, 3, x, y, z, 30)
+    end
+  end
+  -- The game's hunter would run on into its target.
+  if d2 < NEAR * NEAR and c.stand == 0 then
+    c.stand = 14
+    local d = math.max(1, sqrt(d2))
+    c.hop, c.hx, c.hz = 8, (x - px) / d * 6, (z - pz) / d * 6
+    -- Two computer gloves jump apart.
+    for j, o in pairs(C) do
+      local ox, _, oz = game.hunter_pos(j)
+      if j ~= k and o.alive and ox and (ox - x) ^ 2 + (oz - z) ^ 2 < 40 * 40 then
+        local side = j < k and 1 or -1
+        c.hx, c.hz = c.hx - c.hz * side, c.hz + c.hx * side
+        break
+      end
     end
   end
 end
@@ -732,7 +826,7 @@ local function bombFrame(b)
   if b.state == HELD then
     -- A bomb in hand does not burn.
   elseif b.state == REST then
-    if not b.remote or b.rain then b.fuse = b.fuse - 1 elseif b.age > 400 then b.fuse = 0 end
+    if not b.remote or b.rain then b.fuse = b.fuse - 1 elseif b.age > 400 then light(b) end
     for p, pl in pairs(P) do
       if pl.alive then
         local x, y, z = game.pos(p)
@@ -746,7 +840,7 @@ local function bombFrame(b)
           if speed > 1.5 and pl.vx * dx + pl.vz * dz > 0 then
             b.state = SLIDING
             b.vx, b.vz = pl.vx / speed * SLIDE, pl.vz / speed * SLIDE
-            b.kicker = p
+            b.kicker, b.mover = p, p
             sf_kicks = sf_kicks + 1
           end
         end
@@ -836,12 +930,17 @@ local function blastFrame(blast)
     local a = i * 6.2831853 / n + blast.t * 0.5
     game.move_enemy(id, blast.x + reach * math.cos(a), blast.y + 6, blast.z + reach * math.sin(a))
   end
+  -- In a newer game a burst in each of the first frames goes round the edge.
+  if blast.t <= 4 then
+    local a = blast.t * 1.5707963
+    effect("burst", blast.x + blast.r * 0.75 * math.cos(a), blast.y + 6, blast.z + blast.r * 0.75 * math.sin(a))
+  end
   for p, pl in pairs(P) do
     if pl.alive then
       local x, y, z = game.pos(p)
       if (x - blast.x) ^ 2 + (y + 8 - blast.y) ^ 2 + (z - blast.z) ^ 2 < r2 then
         if not (optTeams() and P[blast.owner] and blast.owner ~= p and slotOf(blast.owner) == slotOf(p)) then
-          hit(p, blast.owner, blast.x, blast.z)
+          hit(p, blast.by, blast.x, blast.z)
         end
       end
     end
@@ -853,7 +952,7 @@ local function blastFrame(blast)
         c.alive = false
         game.hunter(k)
         sf_outs = sf_outs + 1
-        if P[blast.owner] then P[blast.owner].kills = P[blast.owner].kills + 1 end
+        if P[blast.by] then P[blast.by].kills = P[blast.by].kills + 1 end
       end
     end
   end
@@ -877,21 +976,32 @@ local function blastFrame(blast)
   end
 end
 
--- In the last frames of a bomb's fuse, shards on the ground turn round it at its blast's radius.
+-- In the last frames of a bomb's fuse, shards on the ground turn round it at its blast's radius. A bomb gets fewer
+-- when they run short.
 local function markFrame(b)
-  if b.state ~= REST or b.fuse > MARK or b.remote and not b.rain then
+  if b.state ~= REST and b.state ~= SLIDING or b.fuse > (b.lit and LIT or MARK) or b.remote and not b.rain then
     unmark(b)
     return
   end
   if b.marks == nil then
-    if #freeShard < MARKS then return end
+    -- An old blast gives its shards back first.
+    for _, blast in ipairs(blasts) do
+      while #freeShard < MARKS and blast.t >= GROW and #blast.shards > 0 do release(table.remove(blast.shards)) end
+    end
+    if #freeShard < 2 then return end
     b.marks = {}
-    for i = 1, MARKS do b.marks[i] = take(freeShard) end
+    for i = 1, #freeShard < MARKS and 2 or MARKS do b.marks[i] = take(freeShard) end
+    -- The gloves that the blast would reach hear it.
+    for p, pl in pairs(P) do
+      local x, _, z = game.pos(p)
+      if pl.alive and x and (x - b.x) ^ 2 + (z - b.z) ^ 2 < blastRadius(b) ^ 2 then sound(p, "tick") end
+    end
   end
   local r = blastRadius(b)
   for i, id in ipairs(b.marks) do
-    local a = i * 6.2831853 / MARKS + b.age * 0.3
+    local a = i * 6.2831853 / #b.marks + b.age * 0.3
     game.move_enemy(id, b.x + r * math.cos(a), b.y, b.z + r * math.sin(a))
+    if b.fuse % 4 == 0 then effect("flash", b.x + r * math.cos(a), b.y, b.z + r * math.sin(a)) end
   end
 end
 
@@ -905,7 +1015,13 @@ local function draw()
     title = "ROUND " .. roundNumber
     clock = "READY " .. ((GO - f) // 20 + 1)
   elseif phase == "over" then
-    title = title .. "  " .. (roundWinner and "WINNER " .. slotName(roundWinner) or "DRAW")
+    local result = roundWinner and "WINNER " .. slotName(roundWinner) or "DRAW"
+    -- An older game shows a player's name on the board only.
+    if game.effect or not roundWinner or optTeams() or roundWinner >= CPU then
+      clock, size = result, 2
+    else
+      title = title .. "  " .. result
+    end
   elseif left > 0 then
     clock = "TIME " .. (left // 1200) .. ":" .. string.format("%02d", left // 20 % 60)
   else
@@ -934,14 +1050,18 @@ local function draw()
     end
     return
   end
-  game.hud_box(-1, 160, 222, 150, 22, 0x101828, 170)
+  game.hud_box(-1, 160, 222, 126, 13, 0x101828, 170)
   for p = 0, 15 do
     local pl = P[p]
     if pl and game.has_player(p) then
       if pl.alive then
-        game.hud_text(p, 160, 218, "BOMB " .. pl.cap .. "  FIRE " .. (pl.fire + 1), 0xFFD040)
+        game.hud_text(p, 160, 222, "BOMB " .. pl.cap .. "  FIRE " .. (pl.fire + 1), 0xFFD040)
       else
-        game.hud_text(p, 160, 222, "OUT", 0xB0B0B0)
+        -- The one whose blast it was, where the game can show a name here.
+        local by = pl.by
+        local text = "OUT"
+        if game.effect and by and by >= 0 then text = "OUT BY " .. (by >= CPU and "CPU" or "{" .. by .. "}") end
+        game.hud_text(p, 160, 222, text, 0xB0B0B0)
       end
     end
   end
@@ -949,7 +1069,7 @@ local function draw()
     local pl = P[p]
     if pl and game.has_player(p) then
       if pl.flash > 0 then
-        game.hud_box(p, 160, 120, 320, 240, 0xFFF0C0, 60 * pl.flash)
+        game.hud_box(p, 160, 120, 320, 240, 0xFFF0C0, (game.effect and 25 or 60) * pl.flash)
         pl.flash = pl.flash - 1
       end
       if pl.alive then
@@ -962,25 +1082,34 @@ local function draw()
         elseif pl.sea > 0 then
           extra, tint = "SEA " .. ((SEA_TIME - pl.sea) // 20 + 1), 0x60C0FF
         end
-        if extra ~= "" then game.hud_text(p, 160, 228, extra, tint) end
+        if extra ~= "" then game.hud_text(p, 160, 208, extra, tint) end
       end
     end
   end
 end
 
 -- The game's own hearts show the hits that a glove can take: one, and one more for each heart it has. Its count of
--- lives shows the round's one life.
+-- lives shows the round's one life, or 0 for a glove that is out.
 local function showHearts(p, pl)
   if pl.alive and game.health(p) ~= pl.hearts + 1 then game.set_health(p, pl.hearts + 1) end
-  if (game.lives(p) or 0) > 1 then game.take_life(p) end
+  local lives, want = game.lives(p) or 1, pl.alive and 1 or 0
+  if lives > want then game.take_life(p) elseif lives < want then game.add_life(p) end
 end
 
 local function teamLines()
   local last = {}
+  -- In an older game a watched glove's line would end at the watcher's raised glove: there the lines go with the first
+  -- glove that is out.
+  local on = optTeams()
+  if not game.hide_name then
+    for p = 0, 15 do
+      if P[p] and not P[p].alive then on = false end
+    end
+  end
   local k = 0
   for p = 0, 15 do
     local pl = P[p]
-    if pl and pl.alive and optTeams() then
+    if pl and pl.alive and on then
       local s = slotOf(p)
       if last[s] and k < 16 then
         game.line(k, last[s], p, s == 0 and 0xFF4040 or 0x4080FF)
@@ -1001,6 +1130,7 @@ local function arenaStart()
   game.input("no_b")
   game.lock_exit(true)
   game.checkpoints(false)
+  if game.tips then game.tips(false) end
   game.pause_row("checkpoint", false)
   game.pause_row("hub", false)
   for _ = 1, SMALLS do addEnemy(SMALL, freeSmall) end
@@ -1014,15 +1144,67 @@ local function arenaStart()
   nextItem = GO + 100
 end
 
+-- The best of eight places round x, z that a bot can run to: on the floor, in the circle and out of the reach of every
+-- bomb. extra is a bomb that isn't there yet: its place is x, z and its blast's radius is extra. Gives the place, and
+-- true when no blast reaches it.
+local function wayOut(p, x, z, extra)
+  local bx, bz, best = nil, nil, nil
+  for i = 0, 7 do
+    local a = (i + p * 0.37) * 0.7853982
+    local tx, tz = x + 110 * math.cos(a), z + 110 * math.sin(a)
+    local cost = extra and math.max(0, extra - 110) or 0
+    -- A bot that runs already keeps its direction when others are as good.
+    local pl = P[p]
+    if not extra and pl.fleeT then cost = cost + 0.2 * sqrt((pl.fleeX - tx) ^ 2 + (pl.fleeZ - tz) ^ 2) end
+    local _, _, cut = inside(tx, tz, 15)
+    if cut or not open(tx, floorY + 30, tz) or not open((x + tx) / 2, floorY + 30, (z + tz) / 2) then
+      cost = cost + 200
+    end
+    for _, b in ipairs(bombs) do
+      if b.state ~= FREE and b.state ~= HELD then
+        local r = blastRadius(b) + 15
+        cost = cost + math.max(0, r - sqrt((b.x - tx) ^ 2 + (b.z - tz) ^ 2))
+        -- A way past a bomb is worse than a way from it.
+        local hx, hz = b.x - (x + tx) / 2, b.z - (z + tz) / 2
+        cost = cost + math.max(0, 45 - sqrt(hx * hx + hz * hz))
+      end
+    end
+    if best == nil or cost < best then bx, bz, best = tx, tz, cost end
+  end
+  return bx, bz, best < 1
+end
+
+-- True when it's time for a bot to set its remote bombs off: they would hit a glove of another side and not its own.
+local function remoteHits(p, x, z)
+  local hits = false
+  for _, b in ipairs(bombs) do
+    if b.owner == p and b.remote and b.state == REST then
+      local r = blastRadius(b)
+      if (b.x - x) ^ 2 + (b.z - z) ^ 2 < (r + 10) ^ 2 then return false end
+      -- One that has waited long goes too, and makes room for the next.
+      if b.age > 90 then hits = true end
+      for q, other in pairs(P) do
+        if q ~= p and other.alive and slotOf(q) ~= slotOf(p) then
+          local qx, _, qz = game.pos(q)
+          if qx and (b.x - qx) ^ 2 + (b.z - qz) ^ 2 < (r * 0.8) ^ 2 then hits = true end
+        end
+      end
+    end
+  end
+  return hits
+end
+
 -- ---- The computer's players (the Debug menu's Bots). A bot runs from a bomb whose blast would reach it and takes
--- an item that lies nearer than the nearest glove. Else it walks to that glove, lays a bomb beside it and goes away
--- from both until the blast. It lifts a bomb in reach now and then, and throws it when it faces a glove. A stunned
--- bot presses A. A bot that is out shoves the glove it watches.
+-- an item that lies nearer than the nearest glove. Else it walks to that glove, lays a bomb beside it when it has a
+-- way out, and goes away from both until the blast. It sets its remote bombs off when they reach a glove and not
+-- itself. It lifts a bomb in reach now and then, and throws it when it faces a glove. A stunned bot presses A. A bot
+-- that is out shoves the glove it watches.
 local function botFrame()
-  local f = game.frame()
   for p, pl in pairs(P) do
     if game.bot(p) and game.has_player(p) then
       local x, _, z = game.pos(p)
+      -- Each bot has its own beat in each round.
+      local f = game.frame() + pl.beat
       local tap = (f + p) % 3 == 0
       if not pl.alive then
         game.press(p, (f + p * 7) % 60 == 0 and B or 0)
@@ -1044,20 +1226,22 @@ local function botFrame()
           end
         end
         if near then
-          -- Away from the bomb. At the arena's edge, along the edge.
-          local dx, dz = x - near.x, z - near.z
-          local d = sqrt(dx * dx + dz * dz)
-          if d < 1 then dx, dz, d = arena.x - x + 1, arena.z - z, sqrt((arena.x - x + 1) ^ 2 + (arena.z - z) ^ 2) end
-          local tx, tz, cut = inside(x + dx / d * 120, z + dz / d * 120, 30)
-          if cut then tx, tz = inside(x - dz / d * 120, z + dx / d * 120, 30) end
+          -- Away from the bombs. It chooses its way anew every few frames.
+          if pl.fleeT == nil or f >= pl.fleeT then
+            pl.fleeX, pl.fleeZ = wayOut(p, x, z)
+            pl.fleeT = f + 6
+          end
+          local tx, tz = pl.fleeX, pl.fleeZ
           local buttons = 0
           if tap and pl.held then
             buttons = B
           elseif lift then
             buttons = R
           end
+          if (f + p) % 5 == 0 and remoteHits(p, x, z) then buttons = L end
           game.walk(p, tx, tz, buttons)
         else
+          pl.fleeT = nil
           local tx, tz, best = nil, nil, nil
           for q, other in pairs(P) do
             if q ~= p and other.alive and game.has_player(q) and slotOf(q) ~= slotOf(p) then
@@ -1087,7 +1271,11 @@ local function botFrame()
           elseif toItem and (best == nil or itemD < best or out(pl, p) >= pl.cap) then
             tx, tz = toItem.x, toItem.z
           elseif best and best < 60 * 60 then
-            if tap and out(pl, p) < pl.cap then buttons = B end
+            if tap and out(pl, p) < pl.cap then
+              local r = (BASE_BLAST + FIRE_STEP * pl.fire) * (pl.power and 1.5 or 1)
+              local _, _, free = wayOut(p, x, z, r)
+              if free then buttons = B end
+            end
           elseif best and best < 120 * 120 and out(pl, p) >= pl.cap then
             -- Its bombs are all laid: it goes round the other glove, out of its reach.
             local d = sqrt(best)
@@ -1096,8 +1284,8 @@ local function botFrame()
             if lift then buttons = R end
           else
             if tap and (f + p * 11) % 90 < 3 then buttons = R end
-            if pl.remote and (f + p * 3) % 50 == 0 then buttons = R end
           end
+          if (f + p) % 5 == 0 and remoteHits(p, x, z) then buttons = L end
           if tx then game.walk(p, tx, tz, buttons) else game.press(p, buttons) end
         end
       end
@@ -1117,11 +1305,16 @@ local function arenaFrame()
       if (x - sx) ^ 2 + (z - sz) ^ 2 > 30 * 30 then game.place(p, sx, sy, sz) end
     end
   end
+  if phase == "intro" and f >= PLACE and f < GO and (GO - f) % 20 == 0 then sound(-1, "tick") end
   if phase == "intro" and f >= GO then
     phase = "play"
+    sound(-1, "checkpoint")
     -- The game's random numbers start the same each time a level starts. The session's seed and the arenas played
     -- move them on, so each round has its own items.
     for _ = 1, (game.seed() + 131 * game.session(5)) % 997 do game.random() end
+    for p = 0, 15 do
+      if P[p] then P[p].beat = game.random(90) end
+    end
     for p, pl in pairs(P) do
       -- The legend goes when the round starts.
       game.legend_show(p, false)
@@ -1134,7 +1327,7 @@ local function arenaFrame()
     for k = 0, cpuCount() - 1 do
       local x, y, z = startPlace(7 - k)
       game.hunter(k, 3, x, y, z, 40)
-      C[k] = {alive = true, cool = 60, shove = 0}
+      C[k] = {alive = true, cool = 60, shove = 0, stand = 0, hop = 0}
     end
   end
 
@@ -1168,7 +1361,10 @@ local function arenaFrame()
     elseif b.id then
       -- The bomb swells and shrinks faster as its fuse runs down: here it bobs, since a script can't scale it.
       local bob = 0
-      if b.state == REST and not (b.remote and not b.rain) then
+      if b.remote and not b.rain then
+        -- A remote bomb lies still and flashes.
+        if b.state == REST and b.age % 24 == 0 then effect("flash", b.x, b.y + 8, b.z) end
+      elseif b.state == REST then
         bob = 2.5 * math.sin(b.age * (b.fuse < 20 and 1.6 or 0.6))
       end
       game.move_enemy(b.id, b.x, b.y + bob, b.z)
@@ -1267,10 +1463,20 @@ local function arenaFrame()
         game.add_session(k, 1 << shift)
       end
       game.add_session(6, (roundWinner and roundWinner + 1 or 100) - game.session(6))
+      if roundWinner and roundWinner < CPU then
+        for p in pairs(P) do
+          if slotOf(p) == roundWinner then sound(p, "good") end
+        end
+      end
     end
     if phase == "over" then draw() end
   elseif phase == "over" and f >= overAt + 80 then
-    leave(LOBBY)
+    -- The next arena, or the lobby for a champion or a player without an opponent.
+    local n = cpuCount()
+    for p = 0, 15 do
+      if game.has_player(p) then n = n + 1 end
+    end
+    if champion() or n < 2 then leave(LOBBY) else nextArena() end
   end
 
   if f % 5 == 0 or #blasts > 0 or flashing then
@@ -1287,6 +1493,7 @@ function on_start()
   elseif level == LOBBY then
     game.lock_exit(true)
     game.pause_row("hub", false)
+    if game.tips then game.tips(false) end
     game.legend(1, "[B] BOMB")
     game.legend(2, "[R] LIFT")
     game.legend(3, "[R] PUMP")
@@ -1314,7 +1521,7 @@ end
 
 function on_leave(p)
   if not inArena or P[p] == nil then return end
-  if P[p].alive then eliminate(p, nil) end
+  if P[p].alive and phase == "play" then eliminate(p, nil) end
   P[p] = nil
 end
 
