@@ -93,8 +93,12 @@ for _, a in ipairs(ARENAS) do
   if a.level == level then arena = a end
 end
 
+local P = {}            -- the players of this round, by number
+
+-- The teams are dealt when a round starts, in turn to the players who are there, so that two players are never on
+-- one team alone. A player who comes later joins the smaller team.
 local function slotOf(p)
-  if optTeams() then return p % 2 end
+  if optTeams() then return P[p] and P[p].team or p % 2 end
   return p
 end
 
@@ -250,17 +254,18 @@ local function lobbyFrame()
     return
   end
   lobbyReset = false
+  -- The move to the arena did not come: the lobby asks again.
+  if lobbyAsked and not leaving then lobbyAsked, lobbyWait = false, 0 end
   if n + cpuCount() < 2 then
     if lobbyWait > 60 then lobbyWait = 60 end
   end
-  if lobbyWait >= (game.session(0) > 0 and 40 or 100) and not lobbyAsked then
+  if n + cpuCount() >= 2 and lobbyWait >= (game.session(0) > 0 and 40 or 100) and not lobbyAsked then
     lobbyAsked = true
     nextArena()
   end
 end
 
 -- ================================================================ The arena
-local P = {}            -- the players of this round, by number
 local C = {}            -- the computer gloves of this round, by hunter number: 0 to 2
 local bombs = {}        -- every bomb that is out
 local blasts = {}
@@ -277,6 +282,7 @@ local flashing = false
 local lines = false     -- the lines between the players of a team are to be drawn again
 local roundWinner = nil
 local roundNumber = 1
+local sides = 0         -- the players, teams and computer side that began this round
 local inArena = arena ~= nil
 
 -- The test's counts (tests/drive.lua reads them). Nothing in the game reads them.
@@ -339,7 +345,12 @@ end
 
 local function newPlayer(p, alive)
   local x, _, z = game.pos(p)
+  local reds, blues = 0, 0
+  for q, other in pairs(P) do
+    if q ~= p and other.team == 0 then reds = reds + 1 elseif q ~= p then blues = blues + 1 end
+  end
   P[p] = {
+    team = blues < reds and 1 or 0,
     alive = alive, cap = 1, fire = 0, speed = 0, remote = false, power = false, hearts = optHearts(),
     held = nil, safe = 0, stun = 0, curse = nil, curseT = 0, fx = 0, fz = 0, lx = x, lz = z, vx = 0, vz = 0,
     btn = 0xFFFF, watch = nil, haunt = 0, kills = 0, flash = 0, gone = 0, sea = 0, star = nil,
@@ -1324,8 +1335,23 @@ local function arenaFrame()
       local x, _, z = game.pos(p)
       pl.lx, pl.lz = x, z
     end
+    local turn = 0
+    for p = 0, 15 do
+      if P[p] then
+        P[p].team = turn % 2
+        turn = turn + 1
+      end
+    end
     lines = true
     draw()
+    local began = {}
+    sides = cpuCount() > 0 and 1 or 0
+    for p in pairs(P) do
+      if not began[slotOf(p)] then
+        began[slotOf(p)] = true
+        sides = sides + 1
+      end
+    end
     for k = 0, cpuCount() - 1 do
       local x, y, z = startPlace(7 - k)
       game.hunter(k, 3, x, y, z, 40)
@@ -1419,32 +1445,23 @@ local function arenaFrame()
       end
     end
 
-    -- The round ends when one player or team is left, or none.
-    local slots, count, total = {}, 0, {}
-    local totalCount = 0
+    -- The round ends when one player or team is left, or none. A side whose players left the game is not left.
+    local slots, count = {}, 0
     for p, pl in pairs(P) do
       local s = slotOf(p)
-      if not total[s] then
-        total[s] = true
-        totalCount = totalCount + 1
-      end
       if pl.alive and not slots[s] then
         slots[s] = true
         count = count + 1
       end
     end
     for _, c in pairs(C) do
-      if not total[CPU] then
-        total[CPU] = true
-        totalCount = totalCount + 1
-      end
       if c.alive and not slots[CPU] then
         slots[CPU] = true
         count = count + 1
       end
     end
     if over >= DEATH_TIME then slots, count = {}, 0 end
-    if count == 0 or (count == 1 and totalCount > 1) then
+    if count == 0 or (count == 1 and sides > 1) then
       -- The bombs go with the round: nothing hurts the winner.
       phase = "over"
       for _, b in ipairs(bombs) do
