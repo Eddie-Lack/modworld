@@ -497,7 +497,8 @@ end
 local function upgrade(p, t)
   local s = players[p]
   local def = TOWERS[t.kind]
-  if t.owner ~= p then
+  -- A tower whose owner left the game is anyone's.
+  if t.owner ~= p and game.has_player(t.owner) then
     return say(p, "NOT YOURS")
   end
   if t.level >= 3 then
@@ -517,7 +518,8 @@ local function upgrade(p, t)
 end
 
 local function sell(p, t)
-  if t.owner ~= p then
+  -- A tower whose owner left the game is anyone's.
+  if t.owner ~= p and game.has_player(t.owner) then
     return say(p, "NOT YOURS")
   end
   for i, other in ipairs(towers) do
