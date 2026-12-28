@@ -268,10 +268,14 @@ local function trust_stored(p)
   return TRUST_MAX - ((game.session(p // 4) >> (8 * (p % 4))) & 0xFF)
 end
 
-local function trust_store(p)
-  local change = trust_stored(p) - trust[p]
-  if change ~= 0 then
-    game.add_session(p // 4, change * (1 << (8 * (p % 4))))
+-- The game takes 8 changes of the session's values in a frame: the players of one value share a change.
+local function trust_store()
+  for k = 0, 3 do
+    local change = 0
+    for p = 4 * k, 4 * k + 3 do
+      if here[p] and role[p] then change = change + (trust_stored(p) - trust[p]) * (1 << (8 * (p % 4))) end
+    end
+    if change ~= 0 then game.add_session(k, change) end
   end
 end
 
@@ -384,7 +388,7 @@ local function legend()
   for p = 0, 15 do
     if here[p] then
       legend_show(p, kind == "ready" or kind == "pouch" and pouch[p] ~= nil
-        or kind == "out" and role[p] ~= nil and not alive[p] and watched[p] ~= nil)
+        or kind == "out" and not alive[p] and watched[p] ~= nil)
     end
   end
 end
@@ -784,9 +788,9 @@ local function buttons(p)
     closing[p] = nil
     game.freeze(p, false)
   end
-  if phase ~= "play" or not role[p] then return end
+  if phase ~= "play" then return end
   if not alive[p] then
-    if pressed & A_BUTTON ~= 0 and body[p] == 3 then watch_next(p) end
+    if pressed & A_BUTTON ~= 0 and (body[p] == 3 or not role[p]) then watch_next(p) end
     return
   end
   local items = POUCH[role[p]]
@@ -907,7 +911,7 @@ local function status(p)
     return
   end
   if not role[p] then
-    game.show(p, "NEXT ROUND", 10)
+    game.show(p, "NEXT ROUND" .. (watched[p] and ("\nVIEW " .. tag(watched[p])) or ""), 10)
     return
   end
   local name = ROLE_NAME[role[p]]
@@ -1017,7 +1021,8 @@ local function start_play()
     alive[p] = true
     points[p] = POINTS
     trustLost[p] = 0
-    percent[p] = math.max(TRUST_FLOOR, trust[p] or TRUST_MAX)
+    trust[p] = trust[p] or trust_stored(p)
+    percent[p] = math.max(TRUST_FLOOR, trust[p])
     show_health(p)
     banner(p, ROLE_NAME[role[p]] .. " GLOVE", COLOR[role[p]])
   end
@@ -1045,11 +1050,11 @@ local function end_round(who)
         local lost = ((trustLost[p] or 0) + TRUST_PER_HARM - 1) // TRUST_PER_HARM
         local t = trust[p] - lost + TRUST_ROUND + (lost == 0 and TRUST_CLEAN or 0)
         trust[p] = math.max(0, math.min(TRUST_MAX, t))
-        trust_store(p)
       end
       banners[p] = {who == "cursed" and "CURSED GLOVES WIN" or "TRUE GLOVES WIN", COLOR[who], phaseFrom + END_FRAMES}
     end
   end
+  trust_store()
   hudDirty, boardDirty = true, true
 end
 
@@ -1066,6 +1071,29 @@ function before_death()
   return false
 end
 
+-- Nothing of this round names player p any more.
+local function forget(p)
+  role[p], alive[p], body[p], found[p], seen[p], charms[p], pouch[p] = nil, nil, nil, nil, nil, nil, nil
+  local function without(list)
+    local kept = {}
+    for i = 1, #list do
+      if list[i] ~= p then kept[#kept + 1] = list[i] end
+    end
+    return kept
+  end
+  foundList, outList = without(foundList), without(outList)
+  for q = 0, 15 do
+    if doer[q] == p then doer[q] = nil end
+    if lastHit[q] and lastHit[q][1] == p then lastHit[q] = nil end
+    if trace[q] and trace[q][1] == p then trace[q] = nil end
+    if mind.foe[q] and mind.foe[q][1] == p then mind.foe[q] = nil end
+    if mind.goal[q] == p then mind.goal[q] = nil end
+  end
+  for i = 1, #hexes do
+    if hexes[i][5] == p then hexes[i][5] = nil end
+  end
+end
+
 function on_start()
   -- The level's enemies go: the gloves are each other's danger.
   for k = 0, (game.enemy_count() or 0) - 1 do
@@ -1080,7 +1108,9 @@ function on_join(p)
   joined[p] = game.frame()
   lastButtons[p] = 0
   if phase == "play" or phase == "end" then
-    -- A player who comes in during a round watches it and plays from the next round on.
+    -- A player who comes in during a round watches it and plays from the next round on. The seat may be one that a
+    -- player of this round left: that player's role and body are not the new player's.
+    forget(p)
     game.set_out(p, true)
     watch_next(p)
   end
@@ -1480,11 +1510,11 @@ function on_frame()
         elseif body[p] == 2 then
           lay_body(p)
         end
-        if nextViewAt[p] then
-          -- A copy shows two frames after it is made.
-          if f >= nextViewAt[p] - 2 then copy_body(p) end
-          if f >= nextViewAt[p] then watch_next(p) end
-        end
+      end
+      if here[p] and nextViewAt[p] then
+        -- A copy shows two frames after it is made.
+        if f >= nextViewAt[p] - 2 then copy_body(p) end
+        if f >= nextViewAt[p] then watch_next(p) end
       end
     end
     things()
