@@ -93,6 +93,7 @@ local WINNER_AT = 40          -- frames from the match's end until every screen 
 local OUT_FRAMES = 24         -- a fighter who is out stays in sight this long before it comes back
 local SUDDEN_DAMAGE = 300
 local SUDDEN_LAUNCH = 1.8     -- a launch in a sudden death goes further by this
+local SUDDEN_FRAMES = 1200    -- a sudden death that nobody wins in this time is a draw
 
 -- Pick-ups, by the game's kinds. MARK shows the ring's edge and is never taken.
 local MARK, HEAL, MINE, GIANT, SPEED, VANISH, ROTOR = 6, 3, 1, 4, 5, 14, 0
@@ -129,6 +130,7 @@ local S = {
   gone = false,     -- the next stage was asked for
   camera = {},      -- the last frame of the script's camera, by player
   suddenAt = 0,     -- the frame the sudden death began
+  most = 0,         -- the most fighters this match has had
 }
 
 local function now() return game.frame() end
@@ -1113,6 +1115,7 @@ local function start_match()
       look(f.id, x, st.floor + 10, z, f.fx, f.fz, now() + COUNT_FRAMES)
     end
   end
+  S.most = #list
   S.phase = "count"
   S.from = now()
   S.nextItem = now() + COUNT_FRAMES + 200
@@ -1125,6 +1128,9 @@ local function join_match(p)
   each_fighter(function(o) if o.inMatch and o.stocks < least then least = o.stocks end end)
   f.stocks = math.max(least, 1)
   S.fighters[p] = f
+  local n = 0
+  each_fighter(function() n = n + 1 end)
+  S.most = math.max(S.most, n)
   if S.sudden then
     leave_match(f)
   else
@@ -1365,8 +1371,11 @@ local function run_fight()
   watch_fight()
   -- The end of the match.
   local left = count_in()
-  if S.stock then
-    if left <= 1 and (count_players() + opt_shadows() > 1 or left == 0) then
+  if S.sudden and t - S.suddenAt >= SUDDEN_FRAMES then
+    end_match(-1)
+  elseif S.stock then
+    -- A fighter alone from the start plays on. One whose opponents went out or left the game has won.
+    if left <= 1 and (S.most > 1 or left == 0) then
       local w = -1
       each_fighter(function(f) if has_stock(f) then w = f.id end end)
       end_match(w)

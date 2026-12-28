@@ -199,7 +199,8 @@ local function count_here()
 end
 
 local function team_of(p)
-  return p % 2
+  local s = S[p]
+  return s and s.team or p % 2
 end
 
 local function foes(p, q)
@@ -954,9 +955,11 @@ local function start_count()
   for n = 1, #pads do pads[n].readyAt = 0 end
   fill_pads()
   local used = {}
+  local turn = 0
   for p = 0, 15 do
     if here[p] then
       local s = S[p]
+      s.team, turn = turn % 2, turn + 1
       set_out(p, false)
       s.score, s.kos, s.held = 0, 0, 0
       s.lives = rules.scenario == COUNTED and rules.lives or 0
@@ -1830,9 +1833,16 @@ end
 
 function on_join(p)
   here[p] = true
+  local red, blue = 0, 0
+  for q = 0, 15 do
+    if here[q] and q ~= p then
+      if team_of(q) == 0 then red = red + 1 else blue = blue + 1 end
+    end
+  end
   S[p] = new_state()
   lastJoin = game.frame()
   local s = S[p]
+  s.team = blue < red and 1 or 0
   s.ownLives = game.lives(p)
   set_out(p, false)
   if phase == "play" or phase == "count" or phase == "end" then
@@ -1860,6 +1870,7 @@ function on_leave(p)
     token.k = put(token.what, home.x, home.y, home.z, true)
     token.since = game.frame()
   end
+  clear_mines(p)
   here[p] = nil
   S[p] = nil
   legendOn[p] = nil
@@ -1942,6 +1953,15 @@ function on_frame()
         game.freeze(p, false)
       end
     end
+  end
+  if phase == "play" and rules.teams then
+    local red, blue = false, false
+    for p = 0, 15 do
+      if here[p] then
+        if team_of(p) == 0 then red = true else blue = true end
+      end
+    end
+    if red ~= blue then end_match(red and 0 or 1) end
   end
   for p = 0, 15 do
     if here[p] then

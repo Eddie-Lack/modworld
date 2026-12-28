@@ -1331,7 +1331,9 @@ local function phase_aim()
     move_tag(MARK, tx + MARK_OFF[1], g + MARK_OFF[2], tz + MARK_OFF[3])
   end
   -- The clock runs only while somebody waits.
-  if clock > 0 and #teeOrder > 1 then
+  local here = 0
+  each_player(function() here = here + 1 end)
+  if clock > 0 and here > 1 then
     clock = clock - 1
     if clock <= 0 then
       -- Out of time: the shot goes as it is aimed, at most of its power.

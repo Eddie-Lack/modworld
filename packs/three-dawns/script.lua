@@ -67,6 +67,7 @@ local BLUE, PALE = 0x4060FF, 0xA0F0FF
 local L_BUTTON, A_BUTTON, B_BUTTON, UP, DOWN = 0x0020, 0x8000, 0x4000, 0x0008, 0x0004
 local Z_BUTTON = 0x2000
 local Z_HOLD = 10      -- frames of Z held that open the menu
+local MENU_IDLE = 600  -- frames without a press after which an open menu closes, while others wait for theirs
 local STICK_REST = 12  -- the stick counts as at rest below this
 local zHeld = {}
 
@@ -498,6 +499,7 @@ end
 local page = "menu"     -- what the open menu shows: its rows, or the notes
 local cursor = 1
 local sure = false      -- DAWN was chosen once
+local menuAt = 0        -- the frame of the owner's last press
 local held = {}         -- by player: the buttons of the frame before
 local close_menu
 
@@ -582,10 +584,13 @@ local function rows()
         end }
       end
     end
-    if running and last_hours(e) and crystal_count() >= crystals_needed() then
+    -- The tower stays open to players who left it before they won it.
+    if (running and last_hours(e) or val(END) == 1) and crystal_count() >= crystals_needed() then
       list[#list + 1] = { "TOWER", function()
-        set(STOP, elapsed())
-        set(END, 1)
+        if val(END) == 0 then
+          set(STOP, elapsed())
+          set(END, 1)
+        end
         travel(TOWER)
       end }
     end
@@ -637,7 +642,7 @@ end
 -- L opens the menu and closes it. Z held with the stick at rest by a glove without its ball opens it too. C-up and
 -- C-down move, A chooses, B goes back. One player's menu is open at a time.
 local function menu_frame(moving)
-  if owner and (not game.has_player(owner) or moving) then
+  if owner and (not game.has_player(owner) or moving or #players() > 1 and game.frame() - menuAt > MENU_IDLE) then
     close_menu()
   end
   for _, p in ipairs(players()) do
@@ -650,7 +655,11 @@ local function menu_frame(moving)
     local z = b & Z_BUTTON ~= 0 and rest and not owner and not game.has_ball(p) and (zHeld[p] or 0) + 1 or 0
     zHeld[p] = z
     if z == Z_HOLD then pressed = pressed | L_BUTTON end
+    if owner == p and pressed ~= 0 then
+      menuAt = game.frame()
+    end
     if not owner and not moving and pressed & L_BUTTON ~= 0 then
+      menuAt = game.frame()
       owner, cursor, sure, page = p, 1, false, "menu"
       game.show(p, "")
       game.freeze(p, true)

@@ -828,7 +828,12 @@ local function spell_frame()
     end
     return
   end
-  if P[s].count == 0 and not P[s].air and game.frame() >= L.turnEnd then
+  -- A glove that swims or hangs is in no jump: its turn doesn't wait for a landing.
+  local st, f = P[s], game.frame()
+  local jump = st.air and f - st.airStart <= AIR_MAX
+  if st.count > 0 and st.air and not jump and f >= st.link then
+    pay(s)
+  elseif st.count == 0 and not jump and f >= L.turnEnd then
     spell_turn_done(0)
   end
 end
@@ -1300,8 +1305,33 @@ function on_join(p)
   end
 end
 
+-- The seat may go to another player: nothing of the run names it any more.
 function on_leave(p)
   P[p], L.home[p], L.seen[p] = nil, nil, nil
+  L.letterCount[p], L.round[p] = nil, nil
+  for i = #L.order, 1, -1 do
+    if L.order[i] == p then
+      table.remove(L.order, i)
+      if i <= L.turn then
+        L.turn = L.turn - 1
+      end
+    end
+  end
+  for i = #L.losers, 1, -1 do
+    if L.losers[i] == p then
+      table.remove(L.losers, i)
+    end
+  end
+  for cell, own in pairs(L.turf) do
+    if own[1] == p then
+      L.turf[cell] = nil
+      for k, c in pairs(L.garibCell or {}) do
+        if c == cell then
+          game.tint_garib(k, 0xFFFFFF)
+        end
+      end
+    end
+  end
   L.dirty = true
 end
 
@@ -1726,7 +1756,10 @@ function on_frame()
     for _, p in ipairs(list) do
       fetch_ball(p, f)
     end
-    if L.mode == MODE_SPELL then
+    if L.mode ~= mode_option() and (L.mode == MODE_FREE or L.mode == MODE_SPELL and not turns()) then
+      -- These runs have no end of their own: another mode starts at once.
+      start_ready(true)
+    elseif L.mode == MODE_SPELL then
       spell_frame()
     elseif L.mode ~= MODE_FREE and f >= L.phaseEnd then
       L.phase = "overtime"
