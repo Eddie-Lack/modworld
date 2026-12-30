@@ -1,10 +1,10 @@
 -- Golf with Glover's ball, on the pack's own course of nine holes.
 --
 -- The players take turns. A shot has three presses of A on a bar: the first starts the cursor, the second sets the
--- power, and the third, near the line, sets how true the shot is. The script flies the ball itself until it first
--- lands: the club sets how far and how high, the wind pushes it, and the place the club meets the ball bends it.
--- From the landing on, the ball is the game's own: it bounces and rolls by the game's rules, and the script only
--- slows it by the kind of ground. The cup is a real pit in the green.
+-- power, and the third, near the line, sets how true the shot is. The script moves the ball itself from the club
+-- to its rest: the club sets how far and how high it flies, the wind pushes it, and the place the club meets the ball
+-- bends it. The ball bounces off the ground it lands on, then rolls on with the slope until the ground has slowed
+-- it to a stop. The cup is a real pit in the green.
 --
 -- The rows of the course above this text come from course/make_course.py. course/build.sh joins the two parts
 -- into script.lua.
@@ -12,27 +12,27 @@
 local LEVEL = 10
 -- The script's own gravity for a ball in flight, in units a frame each frame. The game's is 1.2.
 local GRAVITY = 0.3
--- A ball's middle is this far above the ground it lies on.
-local BALL = 9
--- Two units are one yard on the screen.
-local YARD = 2
+-- A ball's middle is this far above the ground it lies on: the radius of the game's ball bearing.
+local BALL = 6
+-- Six units are one yard on the screen.
+local YARD = 6
 
 -- The clubs: the name, the carry on a full shot from a good lie, the height of a full shot, and the class that
 -- sets what a bad lie costs. The putter rolls the ball: PUTT_REACHES sets how far.
 local CLUBS = {
-  {name = "1W", carry = 500, apex = 96, class = 1},
-  {name = "3W", carry = 440, apex = 92, class = 1},
-  {name = "3I", carry = 390, apex = 98, class = 2},
-  {name = "5I", carry = 340, apex = 106, class = 2},
-  {name = "7I", carry = 290, apex = 114, class = 2},
-  {name = "9I", carry = 235, apex = 120, class = 2},
-  {name = "PW", carry = 180, apex = 122, class = 3},
-  {name = "SW", carry = 120, apex = 104, class = 4},
+  {name = "1W", carry = 1500, apex = 190, class = 1},
+  {name = "3W", carry = 1320, apex = 184, class = 1},
+  {name = "3I", carry = 1170, apex = 196, class = 2},
+  {name = "5I", carry = 1020, apex = 212, class = 2},
+  {name = "7I", carry = 870, apex = 228, class = 2},
+  {name = "9I", carry = 720, apex = 240, class = 2},
+  {name = "PW", carry = 540, apex = 244, class = 3},
+  {name = "SW", carry = 360, apex = 208, class = 4},
   {name = "PT", carry = 0, apex = 0, class = 5},
 }
 local PUTTER = #CLUBS
 -- How far a full putt rolls: the first of these that is half as far again as the way to the cup.
-local PUTT_REACHES = {40, 80, 160, 240}
+local PUTT_REACHES = {60, 120, 240, 420}
 
 -- The kinds of ground.
 local TEE, FAIRWAY, ROUGH, SAND, GREEN = 1, 2, 3, 4, 5
@@ -47,14 +47,18 @@ local LIE_CARRY = {
 }
 -- How much wider a mistimed shot goes from each lie.
 local LIE_ERROR = {1.0, 1.0, 1.5, 1.9, 1.0}
--- At the first landing: the part of the speed along the ground that the ball keeps, and of the fall it bounces
--- back with.
-local LAND_KEEP = {0.55, 0.55, 0.3, 0.06, 0.5}
-local LAND_BOUNCE = {0.32, 0.32, 0.18, 0.0, 0.3}
--- The part of its speed a rolling ball loses each frame, on top of the game's own.
-local ROLL_DRAG = {0.03, 0.03, 0.11, 0.3, 0.0}
--- The speed that the game takes from a ball on a green for each unit it rolls.
-local GREEN_DRAG = 1 / 17
+-- When the ball lands: the part of its speed along the ground that it keeps, and the part of its speed into the
+-- ground that it bounces back with.
+local GRIP = {0.45, 0.45, 0.3, 0.12, 0.45}
+local BOUNCE = {0.3, 0.3, 0.16, 0.04, 0.28}
+-- A ball that would bounce back slower than this rolls.
+local LEAST_BOUNCE = 1.0
+-- The speed a rolling ball loses each frame, by the kind of ground.
+local FRICTION = {0.05, 0.05, 0.13, 0.35, 0.03}
+-- The speed a rolling ball gains each frame on a slope of one in one.
+local SLOPE = 0.4
+-- The part of its carry that a full shot from the fairway runs on after it lands, by the club's class.
+local RUN = {0.14, 0.1, 0.07, 0.05}
 
 -- The bar: the cursor takes this many frames from the line to full power.
 local RISE = 26
@@ -97,11 +101,8 @@ local aim, club, spinX, spinY = 0, 1, 0, 0
 local aimDist = 0             -- how far the place is that the turn's first aim points at
 local shotFrom = nil           -- where the ball lay before this shot
 local meter, power, meterTime = 0, 0, 0
-local fly = nil                -- the ball in flight: x, y, z, vx, vy, vz, and the side push
-local rollTime, stillTime, inCup = 0, 0, 0
-local touched = 0              -- frames the ball has been on the ground since the shot
-local roll_last = nil          -- where the rolling ball was a frame ago
-local stillAt = nil            -- the place that the ball has stayed near for stillTime frames
+local fly = nil                -- the ball on its way: x, y, z, vx, vy, vz, the side push, and air while it is off the ground
+local barStop = 0              -- where the bar's cursor was at the third press
 local windA, windS = 0, 0      -- the wind: where it blows to, as an angle, and its strength
 local resultText = ""
 local prevButtons = {}
@@ -117,6 +118,8 @@ local wetCam = nil             -- where the camera sees it from
 local rows = {}                -- the players on the board, from the top
 local botShot = nil            -- the plan of the computer's player whose turn it is
 local cam = {0, 100, -100, 0, 0, 0}
+-- The view from above shows at most this much of the course.
+local VIEW_FAR = 2400
 local matchOver = false
 
 -- For the tests: the round's state as plain numbers.
@@ -162,14 +165,14 @@ local function ground_kind(x, z)
   local kind = ROUGH
   for k = 1, #HOLES do
     local h = HOLES[k]
-    if abs(x - h.cup[1]) < 900 and abs(z - h.cup[3]) < 1500 then
+    if abs(x - h.cup[1]) < 900 * LONG and abs(z - h.cup[3]) < 1500 * LONG then
       for i = 1, #h.bunkers do
         if oval(x, z, h.bunkers[i]) < 1 then return SAND end
       end
       if oval(x, z, h.green) < 1 then
         kind = GREEN
       elseif kind ~= GREEN then
-        if abs(x - h.tee[1]) < 30 and abs(z - h.tee[3]) < 30 then
+        if abs(x - h.tee[1]) < TEE_HALF and abs(z - h.tee[3]) < TEE_HALF then
           kind = TEE
         elseif kind ~= TEE then
           for i = 1, #h.line - 1 do
@@ -320,6 +323,7 @@ local function tint_balls()
   for p = 0, 15 do
     if game.has_player(p) then
       if n > 1 then game.tint_ball(p, COLORS[p % 8]) else game.tint_ball(p) end
+      game.ball_size(p, BALL)
     end
   end
 end
@@ -410,7 +414,7 @@ local function pick_club(p)
   local x, y, z = ball_place_of(p)
   local d = dist2(x, z, h.cup[1], h.cup[3])
   local lie = lie_of(p)
-  if lie == GREEN or (d < 70 and lie ~= SAND and lie ~= ROUGH) then return PUTTER end
+  if lie == GREEN or (d < 150 and lie ~= SAND and lie ~= ROUGH) then return PUTTER end
   local best = 1
   if lie ~= TEE then best = 2 end
   for c = best, PUTTER - 1 do
@@ -450,12 +454,12 @@ local function pick_aim(p)
     local found = false
     for i = 1, #h.line + 1 do
       local q = h.line[i] or {h.cup[1], h.cup[3]}
-      local steps = max(1, floor(dist2(ax, az, q[1], q[2]) / 20))
+      local steps = max(1, floor(dist2(ax, az, q[1], q[2]) / 40))
       for k = 1, steps do
         local qx, qz = ax + (q[1] - ax) * k / steps, az + (q[2] - az) * k / steps
-        if dist2(x, z, qx, qz) <= reach and dist2(qx, qz, h.cup[1], h.cup[3]) < mine - 40
-          and ground_at(qx, 300, qz) and ground_at(qx + 24, 300, qz) and ground_at(qx - 24, 300, qz)
-          and ground_at(qx, 300, qz + 24) and ground_at(qx, 300, qz - 24)
+        if dist2(x, z, qx, qz) <= reach and dist2(qx, qz, h.cup[1], h.cup[3]) < mine - 100
+          and ground_at(qx, 300, qz) and ground_at(qx + 50, 300, qz) and ground_at(qx - 50, 300, qz)
+          and ground_at(qx, 300, qz + 50) and ground_at(qx, 300, qz - 50)
           and ground_kind(qx, qz) ~= SAND then
           tx, tz, found = qx, qz, true
         end
@@ -747,7 +751,7 @@ end
 -- The glove of the player whose shot it is stands beside the ball and faces the way of the shot.
 local function address_glove()
   local x, y, z = shotFrom[1], shotFrom[2], shotFrom[3]
-  local gx, gz = x - cos(aim) * 24, z + sin(aim) * 24
+  local gx, gz = x - cos(aim) * 20, z + sin(aim) * 20
   game.place(turn, gx, glove_height(gx, gz, y), gz)
   game.turn(turn, aim)
 end
@@ -775,34 +779,49 @@ local function text(x, y, words, color, size)
   game.hud_text(-1, int(x), int(y), words, color, size)
 end
 
-local BAR_X, BAR_Y, BAR_W = 100, 228, 120
+local BAR_X, BAR_Y, BAR_W = 96, 228, 124
+-- The line, where the cursor starts and where the third press belongs, and the way from it to full power.
+local LINE, REACH = BAR_X + 26, BAR_W - 32
 
-local function draw_bar()
-  -- The bar runs from the line, at its left, to full power at its right.
-  local line = BAR_X + 14
-  local reach = BAR_W - 20
-  box(BAR_X + BAR_W / 2, BAR_Y, BAR_W, 10, 0x000000, 170)
-  box(line + reach / 2, BAR_Y, reach, 6, 0x303030, 220)
-  if phase == SWING then
-    if meter == 2 then
-      box(line + reach * power / 2, BAR_Y, reach * power, 6, 0xE03020, 255)
-    end
-    local c = 0
-    if meter == 1 then
-      c = meterTime / RISE
-    else
-      c = power - meterTime / RISE
-    end
-    box(line + reach * c, BAR_Y, 3, 12, 0xFFFFFF, 255)
+-- The bar. The cursor leaves the line, a fill grows behind it, and a mark stays where the second press set the
+-- power. The cursor comes back to the line, where the zone for the third press flashes. Three dots at the bar's end
+-- count the presses. stop is where the cursor was at the third press, for a shot on its way.
+local function draw_bar(stop)
+  local swing = phase == SWING
+  local zone = REACH * MISS / RISE
+  local c = 0
+  if stop then
+    c = stop
+  elseif swing then
+    c = (meter == 1) and meterTime / RISE or power - meterTime / RISE
   end
-  box(line, BAR_Y, 2, 12, 0xFFE020, 255)
-  box(line + reach, BAR_Y, 2, 12, 0xFF4020, 255)
-end
-
--- Marks at a quarter, a half and three quarters of full power.
-local function draw_ticks()
+  local set = (stop or (swing and meter == 2)) and power or nil
+  box(BAR_X + BAR_W / 2, BAR_Y, BAR_W, 12, 0x000000, 170)
+  box(LINE + REACH / 2, BAR_Y, REACH, 6, 0x303030, 220)
+  -- The zone around the line: a press in it counts, and the nearer the line, the truer the shot.
+  box(LINE, BAR_Y, zone * 2, 10, 0x806018, 230)
+  local fill = set or (swing and c) or 0
+  if fill > 0 then
+    box(LINE + REACH * fill / 2, BAR_Y, REACH * fill, 4, (fill > 0.85) and 0xE03020 or 0xE0A020, 255)
+  end
   for i = 1, 3 do
-    box(BAR_X + 14 + (BAR_W - 20) * i / 4, BAR_Y, 1, (i == 2) and 10 or 6, 0xC0C0C0, 255)
+    box(LINE + REACH * i / 4, BAR_Y, 1, (i == 2) and 10 or 6, 0xC0C0C0, 255)
+  end
+  box(LINE + REACH, BAR_Y, 2, 12, 0xFF4020, 255)
+  local flash = swing and meter == 2 and phaseTime % 4 < 2
+  box(LINE, BAR_Y, 5, 14, flash and 0xFFFFFF or 0xFFE020, 255)
+  if set then box(LINE + REACH * set, BAR_Y, 2, 14, 0xFFFFFF, 255) end
+  box(LINE + REACH * c, BAR_Y, 3, 16, stop and 0x40FF60 or 0xFFFFFF, 255)
+  -- A dot for each press: blue once it is made, and the next one flashes.
+  local made = stop and 3 or (swing and meter or 0)
+  for i = 1, 3 do
+    local color = 0x282828
+    if i <= made then
+      color = 0x3070FF
+    elseif i == made + 1 and phaseTime % 8 < 4 then
+      color = 0xFFFFFF
+    end
+    box(BAR_X + BAR_W + 2 + i * 8, BAR_Y, 5, 5, color, 255)
   end
 end
 
@@ -891,7 +910,12 @@ function draw_hud()
   local lie = lie_of(turn)
   if phase == FLY or phase == ROLL then
     text(160, 206, int(dist2(bx, bz, shotFrom[1], shotFrom[3]) / YARD) .. "Y", 0xFFFFFF, 2)
-    text(160, 222, "PIN " .. int(toCup / YARD) .. "Y", 0xFFE020, 1)
+    -- The bar stays for a moment, with the cursor where the third press caught it.
+    if fly and fly.time < 24 then
+      draw_bar(barStop)
+    else
+      text(160, 222, "PIN " .. int(toCup / YARD) .. "Y", 0xFFE020, 1)
+    end
     draw_map(bx, bz, nil, nil)
     draw_wind(34, 163)
     return
@@ -913,7 +937,6 @@ function draw_hud()
   end
   local tx, tz = bx + sin(aim) * reach, bz + cos(aim) * reach
   draw_map(bx, bz, tx, tz)
-  draw_ticks()
 end
 
 end
@@ -935,14 +958,14 @@ end
 
 -- ---- A shot
 
-local power_needed, launch, fly_step, roll_step
+local power_needed, launch, ball_step
 do
 
-local cupRun = 0               -- the ball at the cup: 1 while it crosses it, 2 while it drops in
-local cupLeave = 0             -- the speed that a ball that crosses the cup has left behind it
+local cupDrop = 0              -- frames since the ball began to drop into the cup, or 0
 
 local function finish_shot(text)
   resultText = text
+  fly = nil
   set_phase(RESULT)
 end
 
@@ -969,17 +992,17 @@ local function water_view(x, z)
     local up = 60
     for k = 1, 8 do
       -- How high the camera must be to see over the ground at this part of the way.
-      local g = game.ground(x + ux * 15 * k, 300, z + uz * 15 * k) or WATER
+      local g = game.ground(x + ux * 20 * k, 300, z + uz * 20 * k) or WATER
       up = max(up, (g + 8 - WATER) * 8 / k)
     end
-    if up < low - 40 then best, low = {x + ux * 120, WATER + up, z + uz * 120}, up end
+    if up < low - 40 then best, low = {x + ux * 160, WATER + up, z + uz * 160}, up end
   end
   return best
 end
 
--- The ball is in the sea or a pond: one stroke more, from where the shot was played.
-local function in_water()
-  local x, y, z = game.ball_pos(turn)
+-- The ball is in the sea or a pond at x, z: one stroke more, from where the shot was played.
+local function in_water(x, z)
+  game.ball_place(turn, x, WATER + BALL, z)
   strokes[turn] = strokes[turn] + 1
   rest[turn] = {shotFrom[1], shotFrom[2], shotFrom[3]}
   if not shotFrom[4] then rest[turn] = nil end
@@ -1004,7 +1027,7 @@ local function check_rings(ax, ay, az, bx, by, bz)
       local t = 0
       if n > 0 then t = clamp(((r[1] - ax) * dx + (r[2] - ay) * dy + (r[3] - az) * dz) / n, 0, 1) end
       local ex, ey, ez = ax + t * dx - r[1], ay + t * dy - r[2], az + t * dz - r[3]
-      if ex * ex + ey * ey + ez * ez < 30 * 30 then
+      if ex * ex + ey * ey + ez * ez < RING_RADIUS * RING_RADIUS then
         ringsHit[turn][i] = true
         place_rings()
         game.ball_text(turn, "RING", 30)
@@ -1015,23 +1038,49 @@ local function check_rings(ax, ay, az, bx, by, bz)
   end
 end
 
--- The speed that rolls the ball a way along the ground, worked out from the way's end back to its start.
-local function putt_speed(x, z, a, way)
-  -- From this last speed the ball stops soon.
-  local v = 6.5 * GREEN_DRAG
-  local n = max(1, int(way / 10))
-  local step = way / n
-  for i = n, 1, -1 do
-    local d = (i - 0.5) * step
-    v = v + step * (GREEN_DRAG + ROLL_DRAG[ground_kind(x + sin(a) * d, z + cos(a) * d)])
+-- The ground under the ball on its way, looked for from the height y down. The cup's rim holds a ball up until it
+-- drops. Nothing over water.
+local function floor_at(x, y, z)
+  local h = HOLES[hole]
+  if dist2(x, z, h.cup[1], h.cup[3]) < CUP_RADIUS + 3 then return h.cup[2] end
+  if format == RINGS then
+    -- A ring is ground to the game. The ball flies through it, so the script looks for the ground under the ring.
+    for i = 1, #h.rings do
+      local r = h.rings[i]
+      local low = r[2] - RING_RADIUS - 14
+      if abs(x - r[1]) < RING_RADIUS + 14 and abs(z - r[3]) < RING_RADIUS + 14 and y > low then y = low end
+    end
   end
-  return v
+  return ground_at(x, y, z)
 end
 
--- The power that takes the ball to the place the turn's first aim points at. A putt goes a little farther.
+-- How steep the ground is at a place, along x and along z. Past the shore it falls to the water.
+local function slope_at(x, y, z)
+  local d = 5
+  local function at(px, pz)
+    return floor_at(px, y + 10, pz) or (WATER - 6)
+  end
+  return (at(x + d, z) - at(x - d, z)) / (2 * d), (at(x, z + d) - at(x, z - d)) / (2 * d)
+end
+
+-- The speed that rolls the ball a way along level ground: each part of the way takes what its kind of ground takes.
+local function putt_speed(x, z, a, way)
+  local n = max(1, int(way / 10))
+  local step = way / n
+  local sum = 0
+  for i = 1, n do
+    local d = (i - 0.5) * step
+    sum = sum + 2 * step * FRICTION[ground_kind(x + sin(a) * d, z + cos(a) * d)]
+  end
+  return sqrt(sum)
+end
+
+-- The power that takes the ball to the place the turn's first aim points at. A putt goes a little farther. A shot
+-- lands short by the part of its way that it runs on after the landing.
 function power_needed()
-  if club == PUTTER then return (aimDist + clamp(aimDist * 0.2, 2, 8)) / puttReach end
-  return aimDist / (CLUBS[club].carry * LIE_CARRY[lie_of(turn)][CLUBS[club].class])
+  if club == PUTTER then return (aimDist + clamp(aimDist * 0.1, 4, 14)) / puttReach end
+  local c = CLUBS[club]
+  return aimDist / (c.carry * LIE_CARRY[lie_of(turn)][c.class] * (1 + RUN[c.class]))
 end
 
 function launch(pw, late)
@@ -1045,179 +1094,161 @@ function launch(pw, late)
   local x, y, z = shotFrom[1], shotFrom[2], shotFrom[3]
   shotFrom[4] = rest[turn] and 1 or nil
   sound("tick")
+  hide_mark()
+  cupDrop = 0
   if club == PUTTER then
     a = aim - late * 0.035
     local v = putt_speed(x, z, a, puttReach * pw) * (1 - 0.03 * off)
-    game.ball_place(turn, x, y, z)
-    game.ball_push(turn, sin(a) * v, 0, cos(a) * v)
-    rollTime, stillTime, stillAt, inCup, touched, cupRun = 0, 0, nil, 0, 99, 0
-    fly = nil
+    fly = {x = x, y = y, z = z, vx = sin(a) * v, vy = 0, vz = cos(a) * v, air = false, time = 0, still = 0}
     set_phase(ROLL)
     return
   end
   local carry = c.carry * LIE_CARRY[lie][c.class] * pw * (1 - 0.05 * off)
   -- Low on the ball lifts the shot and holds it back on landing. High on the ball does the reverse.
   local apex = c.apex * (0.5 + 0.5 * pw) * (1 - 0.25 * spinY)
-  if apex < 12 then apex = 12 end
+  if apex < 24 then apex = 24 end
   local t = sqrt(8 * apex / GRAVITY)
   local vh = carry / t
-  fly = {x = x, y = y, z = z, vx = sin(a) * vh, vy = GRAVITY * t / 2, vz = cos(a) * vh,
+  fly = {x = x, y = y, z = z, vx = sin(a) * vh, vy = GRAVITY * t / 2, vz = cos(a) * vh, air = true, first = true,
          -- The side push: from where the club met the ball, and from the timing.
-         side = (spinX * 0.022 + late * 0.006 * wide) * pw, sx = cos(a), sz = -sin(a),
-         keep = 1 + 0.35 * spinY, time = 0}
+         side = (spinX * 0.042 + late * 0.0115 * wide) * pw, sx = cos(a), sz = -sin(a),
+         keep = 1 + 0.5 * spinY, time = 0, still = 0}
   set_phase(FLY)
 end
 
-function fly_step()
-  local f = fly
+-- The ball in the air: the wind and the side push bend its way, and the ground it comes down on sends it up again or
+-- lets it roll.
+local function air_step(f)
   local ax, ay, az = f.x, f.y, f.z
-  f.time = f.time + 1
   -- The wind pushes more the higher the ball is.
-  local g = game.ground(f.x, f.y + 20, f.z) or WATER
-  local high = clamp((f.y - g) / 60, 0.2, 1.4)
-  f.vx = f.vx + sin(windA) * windS * 0.0018 * high + f.sx * f.side
-  f.vz = f.vz + cos(windA) * windS * 0.0018 * high + f.sz * f.side
+  local under = game.ground(f.x, f.y + 20, f.z) or WATER
+  local high = clamp((f.y - under) / 120, 0.2, 1.4)
+  f.vx = f.vx + sin(windA) * windS * 0.0035 * high
+  f.vz = f.vz + cos(windA) * windS * 0.0035 * high
+  if f.first then
+    f.vx = f.vx + f.sx * f.side
+    f.vz = f.vz + f.sz * f.side
+  end
   f.vy = f.vy - GRAVITY
-  f.x, f.y, f.z = f.x + f.vx, f.y + f.vy, f.z + f.vz
-  check_rings(ax, ay, az, f.x, f.y, f.z)
-  local from = ay + 10
-  if format == RINGS then
-    -- A ring is ground to the game. The ball flies through it, so the script looks for the ground under the ring.
-    for i = 1, #HOLES[hole].rings do
-      local r = HOLES[hole].rings[i]
-      if abs(f.x - r[1]) < 40 and abs(f.z - r[3]) < 40 and from > r[2] - 40 then from = r[2] - 40 end
+  local x, y, z = f.x + f.vx, f.y + f.vy, f.z + f.vz
+  check_rings(ax, ay, az, x, y, z)
+  local ground = floor_at(x, ay + 10, z)
+  if ground and y - BALL <= ground then
+    local kind = ground_kind(x, z)
+    local gx, gz = slope_at(x, ground, z)
+    local n = sqrt(gx * gx + 1 + gz * gz)
+    local ux, uy, uz = -gx / n, 1 / n, -gz / n
+    -- The speed into the ground.
+    local into = f.vx * ux + f.vy * uy + f.vz * uz
+    f.x, f.y, f.z = x, ground + BALL, z
+    if into < 0 then
+      local tx, ty, tz = f.vx - into * ux, f.vy - into * uy, f.vz - into * uz
+      local grip = GRIP[kind]
+      if f.first then
+        grip = grip * f.keep
+        f.first = nil
+        set_phase(ROLL)
+      end
+      local up = -into * BOUNCE[kind]
+      if up < LEAST_BOUNCE then
+        f.air = false
+        f.vx, f.vy, f.vz = tx * grip, 0, tz * grip
+      else
+        f.vx, f.vy, f.vz = tx * grip + ux * up, ty * grip + uy * up, tz * grip + uz * up
+      end
     end
-  end
-  local ground = ground_at(f.x, from, f.z)
-  -- A ball in flight doesn't drop straight into the cup: it lands on the green and has to roll in.
-  local h = HOLES[hole]
-  if dist2(f.x, f.z, h.cup[1], h.cup[3]) < CUP_RADIUS + 4 then ground = h.cup[2] end
-  if ground and f.y - BALL <= ground and f.vy < 0 then
-    -- The first landing. From here the ball is the game's.
-    local kind = ground_kind(f.x, f.z)
-    local keep = LAND_KEEP[kind] * f.keep
-    local bounce = min(-f.vy * LAND_BOUNCE[kind], 9)
-    game.ball_place(turn, f.x, ground + BALL + 0.3, f.z)
-    game.ball_push(turn, clamp(f.vx * keep, -30, 30), bounce, clamp(f.vz * keep, -30, 30))
-    rollTime, stillTime, stillAt, inCup, touched, cupRun = 0, 0, nil, 0, 0, 0
-    fly = nil
-    set_phase(ROLL)
     return
   end
-  if f.y < WATER - 4 or f.time > 600 then
-    game.ball_place(turn, f.x, WATER + BALL, f.z)
-    game.ball_push(turn, clamp(f.vx * 0.3, -30, 30), -6, clamp(f.vz * 0.3, -30, 30))
-    fly = nil
-    in_water()
+  if y < WATER - 4 or f.time > 900 then
+    in_water(x, z)
     return
   end
-  game.ball_place(turn, f.x, f.y, f.z)
+  f.x, f.y, f.z = x, y, z
 end
 
-function roll_step()
+-- The ball on the ground: the slope pulls it, the ground slows it, and the cup takes it when it is slow enough for
+-- how near the cup's middle it passes.
+local function roll_step(f)
   local h = HOLES[hole]
-  local x, y, z = game.ball_pos(turn)
-  local vx, vy, vz = game.ball_speed(turn)
-  if not x then return end
-  rollTime = rollTime + 1
-  if roll_last then check_rings(roll_last[1], roll_last[2], roll_last[3], x, y, z) end
-  roll_last = {x, y, z}
+  local kind = ground_kind(f.x, f.z)
+  local gx, gz = slope_at(f.x, f.y, f.z)
+  local ax, az = -SLOPE * gx, -SLOPE * gz
+  local drag = FRICTION[kind]
+  local speed = sqrt(f.vx * f.vx + f.vz * f.vz)
+  if speed < 0.02 and ax * ax + az * az <= drag * drag then
+    -- The ground holds it.
+    f.vx, f.vz = 0, 0
+    f.still = f.still + 1
+  else
+    f.still = 0
+    f.vx, f.vz = f.vx + ax, f.vz + az
+    speed = sqrt(f.vx * f.vx + f.vz * f.vz)
+    local left = max(0, speed - drag)
+    if speed > 0 then f.vx, f.vz = f.vx * left / speed, f.vz * left / speed end
+    speed = left
+  end
+  local x, z = f.x + f.vx, f.z + f.vz
   local toCup = dist2(x, z, h.cup[1], h.cup[3])
-  -- A ball that comes down from its flight onto the cup hops over it. Only a ball that rolls drops in.
-  if toCup < CUP_RADIUS + 3 and touched < 5 then
-    if vx * vx + vz * vz < 1 then
-      -- It has no speed left to hop with, so it drops.
-      touched = 5
-    elseif y < h.cup[2] + BALL then
-      game.ball_place(turn, x, h.cup[2] + BALL, z)
-      game.ball_push(turn, vx, max(vy, 0), vz)
-    end
-    return
-  end
-  local speed = sqrt(vx * vx + vz * vz)
-  local onRim = false
-  if club ~= PUTTER and cupRun == 0 and toCup > 6 and toCup < CUP_RADIUS + 4 and speed < 0.5 then
-    -- A ball that came through the air and stops here stops on the rim.
-    onRim = true
-  elseif toCup < CUP_RADIUS and cupRun == 0 then
-    -- The ball comes over the cup. The faster it is, the nearer to the middle its way must pass for it to drop.
-    local off = 0
-    if speed > 0 then off = abs((h.cup[1] - x) * vz - (h.cup[3] - z) * vx) / speed / CUP_RADIUS end
-    if club ~= PUTTER and toCup > 6 and speed < 3 and off > 0.25 then
-      -- One that came through the air goes around the rim when it isn't near the middle.
-      onRim = true
-    else
-      cupRun = (speed > ((club == PUTTER) and max(0.6, 2 * (1 - off * off)) or 1.2)) and 1 or 2
-      -- Crossing the cup costs what the same way on the green costs, and a little for the far rim.
-      cupLeave = max(0.3, speed - 2 * CUP_RADIUS * sqrt(max(0, 1 - off * off)) * GREEN_DRAG - 0.1)
-    end
-  elseif cupRun == 0 and toCup < CUP_RADIUS + 2 and y < h.cup[2] + BALL - 5 then
-    cupRun = 2
-  end
-  if onRim then
-    local ux, uz = (x - h.cup[1]) / toCup, (z - h.cup[3]) / toCup
-    local out = max(toCup, CUP_RADIUS + 1)
-    x, y, z = h.cup[1] + ux * out, h.cup[2] + BALL, h.cup[3] + uz * out
-    game.ball_place(turn, x, y, z)
-    if speed < 0.5 then
-      stillAt, stillTime = {x, y, z}, 12
-    else
-      local into = min(0, vx * ux + vz * uz)
-      vx, vz = vx - into * ux, vz - into * uz
-      game.ball_push(turn, vx, 0, vz)
-    end
-  end
-  if cupRun == 1 then
-    if speed < 0.6 then
-      cupRun = 2
+  local near = seg_dist(h.cup[1], h.cup[3], f.x, f.z, x, z)
+  if near < CUP_RADIUS and not f.over then
+    -- The faster the ball is, the nearer to the cup's middle its way must pass for it to drop.
+    local off = near
+    if speed > 0 then off = abs((h.cup[1] - f.x) * f.vz - (h.cup[3] - f.z) * f.vx) / speed end
+    local part = off / (CUP_RADIUS - 1)
+    local most = 0.4 + 1.2 * sqrt(max(0, 1 - part * part))
+    if speed <= most then
+      cupDrop = 1
+      f.x, f.z = x, z
       return
     end
-    -- Too fast to drop, it sinks a little over the cup and slows down at the far rim. The nearest part of the rim, now
-    -- or a frame on, holds it up: a ball that sinks more than that hits the cup's wall and stops.
-    local over = toCup < CUP_RADIUS + 1
-    local free = clamp(CUP_RADIUS - 1 - max(toCup, dist2(x + vx, z + vz, h.cup[1], h.cup[3])), 0, 7.5)
-    local keep = over and 1 or min(1, cupLeave / speed)
-    game.ball_place(turn, x, h.cup[2] + sqrt(BALL * BALL - free * free), z)
-    game.ball_push(turn, vx * keep, 0, vz * keep)
-    if over then return end
-    vx, vz, y, cupRun = vx * keep, vz * keep, h.cup[2] + BALL, 0
-  elseif cupRun == 2 then
-    -- The ball drops to the cup's floor.
-    inCup = inCup + 1
-    local k = min(1, 4 / max(toCup, 1))
-    local low = h.cup[2] - CUP_DEPTH + BALL
-    game.ball_place(turn, x + (h.cup[1] - x) * k * 0.5, max(low, y - 1.2 * inCup), z + (h.cup[3] - z) * k * 0.5)
-    if inCup > 8 then
-      roll_last = nil
-      hole_out()
-    end
+    -- Too fast: the rim takes some of its speed and turns it away from the cup.
+    f.over = true
+    local side = ((h.cup[1] - f.x) * f.vz - (h.cup[3] - f.z) * f.vx > 0) and 1 or -1
+    local turnBy = 0.3 * (1 - part) * side
+    local c, s = cos(turnBy), sin(turnBy)
+    f.vx, f.vz = (f.vx * c + f.vz * s) * 0.8, (f.vz * c - f.vx * s) * 0.8
+  elseif f.over and toCup > CUP_RADIUS + BALL then
+    f.over = nil
+  end
+  local ground = floor_at(x, f.y + 10, z)
+  if not ground then
+    in_water(x, z)
     return
   end
-  local ground = ground_at(x, y + 10, z)
-  if not ground or y < WATER + 1 then
-    roll_last = nil
-    in_water()
+  check_rings(f.x, f.y, f.z, x, ground + BALL, z)
+  if ground + BALL < f.y - 4 then
+    -- The ground falls away under the ball.
+    f.air = true
+    f.x, f.z, f.vy = x, z, 0
     return
   end
-  if y - ground < BALL + 1.5 then touched = touched + 1 end
-  if y - ground < BALL + 2.5 then
-    local drag = ROLL_DRAG[ground_kind(x, z)]
-    if drag > 0 then game.ball_push(turn, -vx * drag, 0, -vz * drag) end
-  end
-  -- At rest: in 12 frames the ball stays within 2 units. In a dip of the ground its speed alone never settles.
-  if stillAt and dist2(x, z, stillAt[1], stillAt[3]) < 2 and abs(y - stillAt[2]) < 2 then
-    stillTime = stillTime + 1
-  else
-    stillAt, stillTime = {x, y, z}, 0
-  end
-  if stillTime >= 12 or rollTime > 700 then
-    roll_last = nil
-    rest[turn] = {x, y, z}
-    local kind = ground_kind(x, z)
+  f.x, f.y, f.z = x, ground + BALL, z
+  if f.still >= 6 or f.time > 1200 then
+    rest[turn] = {f.x, f.y, f.z}
     local text = LIE_NAMES[kind]
-    if kind == GREEN or toCup < 200 then text = text .. "  " .. int(toCup / YARD) .. "Y" end
+    if kind == GREEN or toCup < 600 then text = text .. "  " .. int(toCup / YARD) .. "Y" end
     finish_shot(text)
   end
+end
+
+function ball_step()
+  local f = fly
+  local h = HOLES[hole]
+  f.time = f.time + 1
+  if cupDrop > 0 then
+    -- The ball drops to the cup's floor.
+    cupDrop = cupDrop + 1
+    f.x, f.z = f.x + (h.cup[1] - f.x) * 0.4, f.z + (h.cup[3] - f.z) * 0.4
+    f.y = max(h.cup[2] - CUP_DEPTH + BALL, f.y - 0.5 * cupDrop)
+    game.ball_place(turn, f.x, f.y, f.z)
+    if cupDrop > 10 then hole_out() end
+    return
+  end
+  if f.air then air_step(f) else roll_step(f) end
+  if fly ~= f then return end
+  game.ball_place(turn, f.x, f.y, f.z)
+  -- The game turns a ball that has a speed, so a ball that rolls gets its speed along the ground.
+  if not f.air and cupDrop == 0 then game.ball_push(turn, f.vx, 0, f.vz) end
 end
 
 end
@@ -1240,20 +1271,20 @@ end
 local function phase_intro()
   local h = HOLES[hole]
   -- The camera flies from the green back to the tee.
-  local t = clamp(phaseTime / 70, 0, 1)
+  local t = clamp(phaseTime / 100, 0, 1)
   t = t * t * (3 - 2 * t)
   local x = h.cup[1] + (h.tee[1] - h.cup[1]) * t
   local z = h.cup[3] + (h.tee[3] - h.cup[3]) * t
   local ux, uz = h.cup[1] - h.tee[1], h.cup[3] - h.tee[3]
   local n = sqrt(ux * ux + uz * uz)
   ux, uz = ux / n, uz / n
-  set_camera(x - ux * 150, h.tee[2] + 150 - 70 * t, z - uz * 150, x + ux * 60, h.tee[2], z + uz * 60,
+  set_camera(x - ux * 220, h.tee[2] + 220 - 120 * t, z - uz * 220, x + ux * 120, h.tee[2], z + uz * 120,
     (phaseTime < 2) and 1 or 0.5)
   if phaseTime == 1 then
     show_all("HOLE " .. (played + 1) .. "  PAR " .. h.par .. "\n" .. FORMAT_NAMES[format] ..
       ((format == SKINS) and (" " .. pot) or ""), 80)
   end
-  if phaseTime > 90 then
+  if phaseTime > 120 then
     if not next_turn() then set_phase(WAIT) end
   end
 end
@@ -1308,15 +1339,14 @@ local function phase_aim()
   local lie = lie_of(p)
   local ease = (phaseTime < 2) and 1 or 0.35
   if (b & (CU | L)) ~= 0 then
-    -- From above: the ball over the bar and the place the shot is aimed at near the top. From farther up, the fog
-    -- would hide the course.
+    -- From above: the ball over the bar and the place the shot is aimed at near the top.
     local reach = (club == PUTTER) and puttReach or c.carry * LIE_CARRY[lie][c.class]
-    local far = clamp(min(reach, dist2(x, z, h.cup[1], h.cup[3]) + 30), 240, 500)
+    local far = clamp(min(reach, dist2(x, z, h.cup[1], h.cup[3]) + 60), 300, VIEW_FAR)
     camera_behind(x, y, z, aim, far * 0.38, far * 0.8, far * 0.29, ease)
   elseif club == PUTTER then
-    camera_behind(x, y, z, aim, 86, 48, 90, ease)
+    camera_behind(x, y, z, aim, 80, 44, 110, ease)
   else
-    camera_behind(x, y, z, aim, 128, 62, 150, ease)
+    camera_behind(x, y, z, aim, 150, 74, 200, ease)
   end
   -- The marker shows where a full shot lands.
   if club == PUTTER then
@@ -1337,6 +1367,7 @@ local function phase_aim()
     clock = clock - 1
     if clock <= 0 then
       -- Out of time: the shot goes as it is aimed, at most of its power.
+      power, barStop = 0.8, 0
       launch(0.8, game.random(-2, 2))
       return
     end
@@ -1352,9 +1383,9 @@ local function phase_swing()
   address_glove()
   local x, y, z = shotFrom[1], shotFrom[2], shotFrom[3]
   if club == PUTTER then
-    camera_behind(x, y, z, aim, 86, 48, 90, 0.35)
+    camera_behind(x, y, z, aim, 80, 44, 110, 0.35)
   else
-    camera_behind(x, y, z, aim, 128, 62, 150, 0.35)
+    camera_behind(x, y, z, aim, 150, 74, 200, 0.35)
   end
   meterTime = meterTime + 1
   if meter == 1 then
@@ -1371,9 +1402,11 @@ local function phase_swing()
     local left = power * RISE - meterTime
     if pressed(p, A) then
       game.push(p, 0, 5, 0)
+      barStop = clamp(left, -MISS, MISS) / RISE
       launch(power, clamp(-left, -MISS, MISS))
     elseif left < -MISS then
       -- No third press: a poor shot.
+      barStop = -MISS / RISE
       launch(power * 0.6, MISS * ((game.random(2) == 1) and 1 or -1))
     end
   end
@@ -1392,9 +1425,9 @@ local function follow_camera()
   local n = sqrt(dx * dx + dz * dz)
   if n < 1 then dx, dz, n = sin(aim), cos(aim), 1 end
   dx, dz = dx / n, dz / n
-  local back = (phase == FLY) and 150 or 110
+  local back = (phase == FLY) and 170 or 150
   local g = game.ground(x, y + 20, z) or WATER
-  local up = (phase == FLY) and 40 or 55
+  local up = (phase == FLY) and 45 or 60
   local cx, cz = x - dx * back, z - dz * back
   local ease = 0.18
   cam[1] = cam[1] + (cx - cam[1]) * ease
@@ -1514,7 +1547,7 @@ local function ring_shot(p, r)
         local up = 4 * CLUBS[c].apex * (0.5 + 0.5 * pw) * (d / carry) * (1 - d / carry)
         local lx, lz = x + sx * carry, z + sz * carry
         local left = dist2(lx, lz, h.cup[1], h.cup[3])
-        if abs(y + up - r[2]) < 14 and left < bestD and ground_at(lx, 300, lz) then best, bestD = {c, pw}, left end
+        if abs(y + up - r[2]) < 30 and left < bestD and ground_at(lx, 300, lz) then best, bestD = {c, pw}, left end
       end
     end
   end
@@ -1527,7 +1560,7 @@ local function wind_drift(power)
   local y, vy = 0, sqrt(2 * GRAVITY * apex)
   local v, way = 0, 0
   while y >= 0 do
-    v = v + windS * 0.0018 * clamp(y / 60, 0.2, 1.4)
+    v = v + windS * 0.0035 * clamp(y / 120, 0.2, 1.4)
     way = way + v
     vy = vy - GRAVITY
     y = y + vy
@@ -1664,12 +1697,9 @@ function on_frame()
       phase_aim()
     elseif phase == SWING then
       phase_swing()
-    elseif phase == FLY then
-      fly_step()
+    elseif phase == FLY or phase == ROLL then
+      ball_step()
       if phase == FLY or phase == ROLL then follow_camera() end
-    elseif phase == ROLL then
-      roll_step()
-      if phase == ROLL then follow_camera() end
     elseif phase == RESULT then
       phase_result()
     elseif phase == CARD then
