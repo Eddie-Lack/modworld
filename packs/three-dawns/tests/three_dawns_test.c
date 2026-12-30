@@ -44,6 +44,7 @@ typedef struct {
 static packet packets[MAX_PACKETS];
 static int count, failed;
 static uint32_t now, rng = 24680, pad;
+static int padY;
 static g64_ihost *host;
 static g64_iclient *player[PLAYERS];
 static int ids[PLAYERS];
@@ -111,8 +112,10 @@ static void run(int frames) {
                 rb_input in;
                 memset(&in, 0, sizeof in);
                 in.present = 1;
-                if (p == 0)
+                if (p == 0) {
                     in.buttons = (uint16_t)pad;
+                    in.y = (int8_t)padY;
+                }
                 else
                     in.x = (int8_t)((g64_iclient_frame(player[p]) / 13) % 2 ? 50 : -50);
                 g64_iclient_step(player[p], in);
@@ -214,6 +217,8 @@ static const char extra[] =
     "    if c == 800 then local x, y, z = game.hunter_pos(0); safe[0] = nil; game.place(0, x, y, z) end\n"
     "    if c == 810 then stalkerNext = 0 end\n"
     "    if c == 900 then give(CYCLE, 0) end\n"
+    "    if c == 950 then game.place(0, -1207, -31, 686) end\n"
+    "    if c == 951 then game.place(0, 1189, -23, -686) end\n"
     "  end\n"
     "  testFrame()\n"
     "  tLoop, tKeep, tCycle, tPurse, tBank, tEnd, tFalls = val(LOOP), val(KEEP), val(CYCLE), val(PURSE), val(BANK), val(END), val(FALLS)\n"
@@ -474,6 +479,23 @@ int main(int argc, char **argv) {
     check(in_town() && value("tFalls") == a + 1 && value("tLoop") == 4 && value("tTime") < 300 &&
               value("tKeep") == 496,
           text);
+
+    tap(L_BUTTON);
+    padY = -80;
+    run(3);
+    padY = 0;
+    run(3);
+    tap(A_BUTTON);
+    check(on_screen("TIME: SLOW"), "the stick moves the menu's cursor: one push down, then A, slows the time");
+    tap(A_BUTTON);
+    tap(L_BUTTON);
+    check(value("tSlow") == 0 && !on_screen("GO ATLANTIS"), "the time runs as usual again, and the menu is closed");
+    command(951);
+    run(100);
+    check(in_town() && value("tGo") == 0, "the tower's door leads nowhere before the last hours");
+    command(950);
+    run(200);
+    check(both_in(15), "Carnival's door in the town leads both players to Carnival 1");
 
     {
         unsigned desyncs = g64_iclient_desyncs(player[0]) + g64_iclient_desyncs(player[1]);

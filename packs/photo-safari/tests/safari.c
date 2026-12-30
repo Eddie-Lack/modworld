@@ -296,7 +296,7 @@ static int both(const char *start) {
 /* The first ride of 300 frames starts 60 frames after the choice. */
 static const press ridePlan[] = {
     {0, 124, 127, A, 0},                          /* the menu: ATLANTIS */
-    {0, 185, 485, Z, 0},      {1, 185, 485, Z, 0}, /* the viewfinder is up */
+    {0, 185, 485, Z, 0},      {1, 185, 440, Z, 0}, /* the viewfinder is up */
     {0, 215, 217, A | Z, 0},  {1, 225, 227, A | Z, 0}, {0, 245, 247, A | Z, 0}, {1, 265, 267, A | Z, 0},
     {0, 275, 277, B | Z, 0},                      /* bait */
     {0, 315, 317, A | Z, 0},  {1, 320, 322, A | Z, 0},
@@ -304,6 +304,7 @@ static const press ridePlan[] = {
     {0, 365, 367, A | Z, 0},  {1, 371, 373, A | Z, 0},
     {0, 395, 397, C_UP | Z, 0},                   /* the whistle */
     {0, 410, 412, A | Z, 0},  {1, 415, 417, A | Z, 0}, {0, 445, 447, A | Z, 0},
+    {1, 450, 452, A, 0},                          /* a picture with the viewfinder down */
     {0, 455, 470, 0, 80},                         /* player 0 turns the camera to the right */
 };
 
@@ -338,7 +339,7 @@ static void ride(Engine *e, const void *boot, const char *script) {
     shots = G64LuaGlobal("testShots");
     none = G64LuaGlobal("testNone");
     snprintf(text, sizeof text, "pictures: %.0f with a subject, %.0f without", shots, none);
-    check(shots > 0 && shots + none == 11, text);
+    check(shots > 0 && shots + none == 12, text);
     snprintf(text, sizeof text,
              "items: bait landed %.0f, popper %.0f; creatures curious %.0f, feeding %.0f, jumping %.0f, dancing %.0f",
              G64LuaGlobal("testBait"), G64LuaGlobal("testPop"), G64LuaGlobal("testLured"),

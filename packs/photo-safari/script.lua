@@ -1349,7 +1349,7 @@ local function ridePlayer(p, s, dist, f)
   s.flash = false
   local ex, ey, ez = rx, ry, rz
   if mode == "ride" then
-    if s.cam and pressed(p, s, A) and s.film > 0 then
+    if pressed(p, s, A) and s.film > 0 then
       s.film = s.film - 1
       s.flash = true
       local shot = scorePicture(inFrame(ex, ey, ez, v), ex, ey, ez)

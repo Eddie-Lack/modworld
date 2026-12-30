@@ -102,10 +102,14 @@ local function slotOf(p)
   return p
 end
 
--- The computer gloves play only without teams.
+-- The computer gloves play only without teams. A player who is alone gets one, so that a match starts.
 local function cpuCount()
   if optTeams() then return 0 end
-  return optCpu()
+  local n = 0
+  for p = 0, 15 do
+    if game.has_player(p) then n = n + 1 end
+  end
+  return math.max(optCpu(), n == 1 and 1 or 0)
 end
 
 local function sqrt(v) return v ^ 0.5 end
