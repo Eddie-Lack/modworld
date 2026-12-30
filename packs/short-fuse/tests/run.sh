@@ -47,4 +47,6 @@ run temple 13 2 200 place
 run sea 23 3 260
 run sudden 18 2 2500
 run lobby 38 2 150
+run alone 18 1 160
+run lobby1 38 1 150
 [ $failed = 0 ] && echo "ok: every test passed" || { echo "FAILED"; exit 1; }
