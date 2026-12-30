@@ -30,7 +30,7 @@ if command -v x86_64-w64-mingw32-gcc > /dev/null && { command -v wine64 > /dev/n
 fi
 failed=0
 # Each test: its name, its players and its frames.
-for row in "stroke 2 5600" "match 2 5600" "skins 3 7600" "rings 1 1400" "water 1 1600" "clock 2 2600" \
+for row in "stroke 2 9000" "match 2 9000" "skins 3 12000" "rings 1 1400" "water 1 1600" "clock 2 2600" \
     "again 1 2400" "putt 1 1400"; do
     set -- $row
     [ -z "$ONLY" ] || [ "$ONLY" = "$1" ] || continue
