@@ -52,5 +52,6 @@ play() {
 play rules 38 5700 rules.lua
 play buttons 38 320 buttons.lua buttons.txt
 play join 38 900 join.lua
+play walk 38 1290 walk.lua walk.txt
 [ $windows = 1 ] || echo "The Windows program was not played: it needs the engine for Windows, MinGW-w64 and Wine."
 exit $failed
