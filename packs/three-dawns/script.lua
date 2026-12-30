@@ -70,6 +70,7 @@ local Z_HOLD = 10      -- frames of Z held that open the menu
 local MENU_IDLE = 600  -- frames without a press after which an open menu closes, while others wait for theirs
 local STICK_REST = 12  -- the stick counts as at rest below this
 local zHeld = {}
+local tilted = { way = 0, at = 0 }  -- the stick's last push in the menu, and the frame from which it counts again
 
 -- ---- The session's values, with the requests that the host hasn't added yet
 --
@@ -616,6 +617,7 @@ end
 function close_menu()
   if owner then
     game.freeze(owner, false)
+    game.camera(owner)
     hide_tags(false)
     owner = nil
     sure = false
@@ -663,6 +665,11 @@ local function menu_frame(moving)
       owner, cursor, sure, page = p, 1, false, "menu"
       game.show(p, "")
       game.freeze(p, true)
+      -- Under the script's camera the stick reaches the script as it is held.
+      local x, y, z = game.pos(p)
+      if x then
+        game.camera(p, x, y + 90, z + 180, x, y + 20, z)
+      end
       hide_tags(true)
       sound(p, "select")
     elseif owner == p and pressed & L_BUTTON ~= 0 then
@@ -674,6 +681,13 @@ local function menu_frame(moving)
       end
     elseif owner == p then
       local list = rows()
+      -- The stick moves the cursor as C-up and C-down do, and again while it is held.
+      local tilt = sy > 40 and UP or sy < -40 and DOWN or 0
+      if tilt ~= 0 and (tilt ~= tilted.way or game.frame() >= tilted.at) then
+        tilted.at = game.frame() + (tilt ~= tilted.way and 10 or 4)
+        pressed = pressed & ~(UP | DOWN) | tilt
+      end
+      tilted.way = tilt
       if pressed & UP ~= 0 then
         cursor, sure = cursor - 1, false
       elseif pressed & DOWN ~= 0 then
@@ -1474,6 +1488,8 @@ end
 -- ---- The frame
 
 local exitHit = false
+-- door: the kind of a town's door that a player stands in. legend: by player, whether the legend shows.
+local town = { legend = {} }
 local lastHalf = nil
 local fall = nil  -- frames left of the fall's black screen
 
@@ -1482,8 +1498,30 @@ local fall = nil  -- frames left of the fall's black screen
 function before_exit(p, kind)
   if kind ~= 13 and kind ~= 15 then
     exitHit = true
+    if inTown and kind >= 6 and kind <= 10 then
+      town.door = kind
+    end
   end
   return false
+end
+
+-- A door of the town leads where its menu row leads: a region's door to its path, or to its lair once the path is
+-- walked, and the fifth door to the tower while it is open.
+function town.take(kind, e)
+  local region = REGIONS[kind - 5]
+  if region then
+    travel(has(CYCLE, kind - 6) and not has(KEEP, kind - 6) and region.lair or region.path)
+  elseif (val(END) == 0 and last_hours(e) or val(END) == 1) and crystal_count() >= crystals_needed() then
+    if val(END) == 0 then
+      set(STOP, elapsed())
+      set(END, 1)
+    end
+    travel(TOWER)
+  else
+    return
+  end
+  close_menu()
+  sound(-1, "select")
 end
 
 function on_start()
@@ -1492,6 +1530,7 @@ function on_start()
     game.tips(false)
   end
   game.pause_row("hub", false)
+  game.legend(1, "[L] MENU")
 end
 
 function on_frame()
@@ -1522,8 +1561,12 @@ function on_frame()
     if not inTown and not moving and go == 0 then
       complete(level)
       moving = true
+    elseif town.door and not moving and go == 0 and fall == nil and arrived then
+      town.take(town.door, e)
+      moving = val(GO) > 0
     end
   end
+  town.door = nil
   if not moving then
     if val(END) == 0 and val(START) > 0 and e >= 3 * day_length() then
       -- The sky falls: a black screen, then the first dawn.
@@ -1561,6 +1604,13 @@ function on_frame()
   end
   local falling = fall ~= nil or val(END) == 0 and 3 * day_length() - e < FALL_FRAMES
   menu_frame(moving or falling)
+  for _, p in ipairs(players()) do
+    local on = not owner and not moving and not falling
+    if town.legend[p] ~= on then
+      town.legend[p] = on
+      game.legend_show(p, on)
+    end
+  end
   bot_frame(moving or fall ~= nil, e, half)
   if owner or falling or redraw or game.frame() <= struckEnd or game.frame() % 5 == 0 then
     redraw = false
