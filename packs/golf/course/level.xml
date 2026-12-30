@@ -1,143 +1,179 @@
 <?xml version='1.0' encoding='utf-8'?>
 <Level name="GOLF" libgarib-version="unknown+gcf87929" data-format-version="87197ff">
   <Platform object_id="0x70210547" name="hoop.nd">
-    <PlatSetInitialPos x="0.0" y="59.0" z="-40.0"/>
+    <PlatSetInitialPos x="0.0" y="75.0" z="-40.0"/>
     <PlatCheckpoint u16_0x17="0" theta="0.0"/>
     <PlatNoClip/>
   </Platform>
-  <LandActor object_id="0xB860DE48" name="course0" x="10.000" y="8.000" z="410.000"/>
-  <LandActor object_id="0xF03C328D" name="course1" x="420.000" y="7.000" z="1060.000"/>
-  <LandActor object_id="0x9E823E36" name="course2" x="790.000" y="6.000" z="1000.000"/>
-  <LandActor object_id="0xD1D6AE53" name="course3" x="1110.000" y="7.000" z="570.000"/>
-  <LandActor object_id="0x1462E3F5" name="course4" x="1650.000" y="9.000" z="220.000"/>
-  <LandActor object_id="0x67901919" name="course5" x="1480.000" y="9.000" z="-200.000"/>
-  <LandActor object_id="0x70806F42" name="course6" x="850.000" y="6.000" z="-510.000"/>
-  <LandActor object_id="0x225F5401" name="course7" x="90.000" y="4.000" z="-560.000"/>
-  <LandActor object_id="0x0877E384" name="course8" x="-510.000" y="8.000" z="-220.000"/>
-  <LandActor object_id="0x0808B7A1" name="course9" x="-490.000" y="7.000" z="360.000"/>
-  <LandActor object_id="0x45DC6DC3" name="course10" x="-520.000" y="10.000" z="940.000"/>
-  <LandActor object_id="0xF137D1C6" name="course11" x="-10.000" y="6.000" z="1460.000"/>
-  <Platform object_id="0x6DED9FA2" name="pin">
-    <PlatSetInitialPos x="13.000" y="45.000" z="800.000"/>
+  <LandActor object_id="0x547D8017" name="course0" x="0.000" y="18.000" z="120.000"/>
+  <LandActor object_id="0x3C04E9AA" name="course1" x="0.000" y="15.000" z="980.000"/>
+  <LandActor object_id="0x87872DCF" name="course2" x="40.000" y="13.000" z="1980.000"/>
+  <LandActor object_id="0x31B5F0D0" name="course3" x="0.000" y="13.000" z="2560.000"/>
+  <LandActor object_id="0x02215B29" name="course4" x="1260.000" y="16.000" z="2400.000"/>
+  <LandActor object_id="0xBD2362BE" name="course5" x="1260.000" y="14.000" z="2980.000"/>
+  <LandActor object_id="0x0DEBE376" name="course6" x="1220.000" y="19.000" z="3780.000"/>
+  <LandActor object_id="0x1B536857" name="course7" x="1520.000" y="2.000" z="3780.000"/>
+  <LandActor object_id="0x790F223D" name="course8" x="2280.000" y="18.000" z="2140.000"/>
+  <LandActor object_id="0xB9D1016B" name="course9" x="2280.000" y="20.000" z="2980.000"/>
+  <LandActor object_id="0xBE83CF73" name="course10" x="2320.000" y="14.000" z="3720.000"/>
+  <LandActor object_id="0xF2F4FDE5" name="course11" x="3200.000" y="19.000" z="1380.000"/>
+  <LandActor object_id="0x6F815D85" name="course12" x="2980.000" y="19.000" z="1980.000"/>
+  <LandActor object_id="0x849FAC15" name="course13" x="2580.000" y="20.000" z="2980.000"/>
+  <LandActor object_id="0x3FF62083" name="course14" x="2560.000" y="13.000" z="3720.000"/>
+  <LandActor object_id="0x45AA1F49" name="course15" x="3880.000" y="19.000" z="1360.000"/>
+  <LandActor object_id="0x1115CD13" name="course16" x="3880.000" y="19.000" z="1640.000"/>
+  <LandActor object_id="0xEADC042F" name="course17" x="4060.000" y="21.000" z="-860.000"/>
+  <LandActor object_id="0xDF7D59FA" name="course18" x="4320.000" y="22.000" z="-420.000"/>
+  <LandActor object_id="0x6B3F095D" name="course19" x="4700.000" y="21.000" z="-700.000"/>
+  <LandActor object_id="0x1365E989" name="course20" x="4860.000" y="22.000" z="-20.000"/>
+  <LandActor object_id="0xE15A7CBA" name="course21" x="4940.000" y="20.000" z="980.000"/>
+  <LandActor object_id="0x42031A5D" name="course22" x="2160.000" y="14.000" z="-1720.000"/>
+  <LandActor object_id="0x8F595D8C" name="course23" x="2160.000" y="10.000" z="-1480.000"/>
+  <LandActor object_id="0x15A99368" name="course24" x="3120.000" y="13.000" z="-1260.000"/>
+  <LandActor object_id="0x0E84CC48" name="course25" x="-780.000" y="15.000" z="-1720.000"/>
+  <LandActor object_id="0x7717F54C" name="course26" x="-780.000" y="15.000" z="-1400.000"/>
+  <LandActor object_id="0x9C78EC2C" name="course27" x="-20.000" y="13.000" z="-1780.000"/>
+  <LandActor object_id="0x07D0CFFD" name="course28" x="-200.000" y="15.000" z="-1400.000"/>
+  <LandActor object_id="0x6EFE909B" name="course29" x="980.000" y="12.000" z="-1840.000"/>
+  <LandActor object_id="0xCBA59E54" name="course30" x="1520.000" y="7.000" z="-1860.000"/>
+  <LandActor object_id="0x96F7681E" name="course31" x="-1740.000" y="18.000" z="-980.000"/>
+  <LandActor object_id="0x3D643A1A" name="course32" x="-1760.000" y="20.000" z="-20.000"/>
+  <LandActor object_id="0xF938FA9F" name="course33" x="-1760.000" y="16.000" z="980.000"/>
+  <LandActor object_id="0x5A333E02" name="course34" x="-1760.000" y="16.000" z="1660.000"/>
+  <LandActor object_id="0xCCB0E4B7" name="course35" x="-1420.000" y="17.000" z="-980.000"/>
+  <LandActor object_id="0x6E7E07B9" name="course36" x="-1240.000" y="17.000" z="-20.000"/>
+  <LandActor object_id="0xAB8F08BE" name="course37" x="-1260.000" y="17.000" z="980.000"/>
+  <LandActor object_id="0x2D1E7A38" name="course38" x="-1480.000" y="5.000" z="1620.000"/>
+  <LandActor object_id="0xD8AD3637" name="course39" x="-1820.000" y="24.000" z="2280.000"/>
+  <LandActor object_id="0xCF0A45C3" name="course40" x="-1760.000" y="23.000" z="2980.000"/>
+  <LandActor object_id="0xD5711859" name="course41" x="-1300.000" y="23.000" z="3040.000"/>
+  <LandActor object_id="0xB0A6E067" name="course42" x="-1340.000" y="-8.000" z="3500.000"/>
+  <LandActor object_id="0x5A59FBF9" name="course43" x="-920.000" y="20.000" z="4060.000"/>
+  <LandActor object_id="0x4A05C0B1" name="course44" x="-620.000" y="17.000" z="4560.000"/>
+  <LandActor object_id="0xAC257848" name="course45" x="-140.000" y="17.000" z="4260.000"/>
+  <LandActor object_id="0x183A6F5E" name="course46" x="-20.000" y="18.000" z="4800.000"/>
+  <LandActor object_id="0xC2870163" name="course47" x="840.000" y="16.000" z="4860.000"/>
+  <Platform object_id="0xBE31692D" name="pin">
+    <PlatSetInitialPos x="22.000" y="83.000" z="2400.000"/>
     <PlatSetTag tag="100"/>
     <PlatNoClip/>
   </Platform>
-  <Platform object_id="0xDF0C52A3" name="ring0">
-    <PlatSetInitialPos x="10.000" y="80.475" z="260.000"/>
+  <Platform object_id="0x33E64219" name="ring0">
+    <PlatSetInitialPos x="30.000" y="148.343" z="780.000"/>
     <PlatSetTag tag="150"/>
   </Platform>
-  <Platform object_id="0xDF0C52A3" name="ring0">
-    <PlatSetInitialPos x="10.000" y="72.936" z="560.000"/>
+  <Platform object_id="0x33E64219" name="ring0">
+    <PlatSetInitialPos x="30.000" y="153.649" z="1680.000"/>
     <PlatSetTag tag="151"/>
   </Platform>
-  <Platform object_id="0x6DED9FA2" name="pin">
-    <PlatSetInitialPos x="433.000" y="49.000" z="1260.000"/>
+  <Platform object_id="0xBE31692D" name="pin">
+    <PlatSetInitialPos x="1302.000" y="90.400" z="3760.000"/>
     <PlatSetTag tag="101"/>
     <PlatNoClip/>
   </Platform>
-  <Platform object_id="0xDF0C52A3" name="ring0">
-    <PlatSetInitialPos x="420.000" y="75.000" z="1080.000"/>
+  <Platform object_id="0x33E64219" name="ring0">
+    <PlatSetInitialPos x="1260.000" y="157.000" z="3240.000"/>
     <PlatSetTag tag="152"/>
   </Platform>
-  <Platform object_id="0x6DED9FA2" name="pin">
-    <PlatSetInitialPos x="1353.000" y="47.000" z="500.000"/>
+  <Platform object_id="0xBE31692D" name="pin">
+    <PlatSetInitialPos x="4022.000" y="86.880" z="1520.000"/>
     <PlatSetTag tag="102"/>
     <PlatNoClip/>
   </Platform>
-  <Platform object_id="0xDF0C52A3" name="ring0">
-    <PlatSetInitialPos x="795.000" y="86.846" z="1000.000"/>
+  <Platform object_id="0x33E64219" name="ring0">
+    <PlatSetInitialPos x="2384.000" y="185.436" z="3000.000"/>
     <PlatSetTag tag="153"/>
   </Platform>
-  <Platform object_id="0x63DE2D2C" name="ring3">
-    <PlatSetInitialPos x="900.000" y="79.443" z="640.000"/>
+  <Platform object_id="0xBE5433E5" name="ring3">
+    <PlatSetInitialPos x="2704.000" y="153.701" z="1926.000"/>
     <PlatSetTag tag="154"/>
   </Platform>
-  <Platform object_id="0x0581D4BD" name="ring2">
-    <PlatSetInitialPos x="1180.000" y="73.324" z="505.000"/>
+  <Platform object_id="0x929EC2C5" name="ring2">
+    <PlatSetInitialPos x="3541.000" y="173.002" z="1519.000"/>
     <PlatSetTag tag="155"/>
   </Platform>
-  <Platform object_id="0x6DED9FA2" name="pin">
-    <PlatSetInitialPos x="1313.000" y="51.000" z="-320.000"/>
+  <Platform object_id="0xBE31692D" name="pin">
+    <PlatSetInitialPos x="3942.000" y="94.700" z="-960.000"/>
     <PlatSetTag tag="103"/>
     <PlatNoClip/>
   </Platform>
-  <Platform object_id="0xDF0C52A3" name="ring0">
-    <PlatSetInitialPos x="1655.000" y="79.633" z="150.000"/>
+  <Platform object_id="0x33E64219" name="ring0">
+    <PlatSetInitialPos x="4964.000" y="170.670" z="450.000"/>
     <PlatSetTag tag="156"/>
   </Platform>
-  <Platform object_id="0x36A551BD" name="ring1">
-    <PlatSetInitialPos x="1480.000" y="84.758" z="-210.000"/>
+  <Platform object_id="0x3FC426CB" name="ring1">
+    <PlatSetInitialPos x="4438.000" y="173.058" z="-627.000"/>
     <PlatSetTag tag="157"/>
   </Platform>
-  <Platform object_id="0x6DED9FA2" name="pin">
-    <PlatSetInitialPos x="733.000" y="46.000" z="-560.000"/>
+  <Platform object_id="0xBE31692D" name="pin">
+    <PlatSetInitialPos x="2182.000" y="85.000" z="-1680.000"/>
     <PlatSetTag tag="104"/>
     <PlatNoClip/>
   </Platform>
-  <Platform object_id="0x36A551BD" name="ring1">
-    <PlatSetInitialPos x="880.000" y="88.000" z="-490.000"/>
+  <Platform object_id="0x3FC426CB" name="ring1">
+    <PlatSetInitialPos x="2640.000" y="180.000" z="-1470.000"/>
     <PlatSetTag tag="158"/>
   </Platform>
-  <Platform object_id="0x6DED9FA2" name="pin">
-    <PlatSetInitialPos x="-247.000" y="44.000" z="-520.000"/>
+  <Platform object_id="0xBE31692D" name="pin">
+    <PlatSetInitialPos x="-778.000" y="81.000" z="-1560.000"/>
     <PlatSetTag tag="105"/>
     <PlatNoClip/>
   </Platform>
-  <Platform object_id="0x0581D4BD" name="ring2">
-    <PlatSetInitialPos x="250.000" y="75.596" z="-610.000"/>
+  <Platform object_id="0x929EC2C5" name="ring2">
+    <PlatSetInitialPos x="750.000" y="158.162" z="-1830.000"/>
     <PlatSetTag tag="159"/>
   </Platform>
-  <Platform object_id="0x0581D4BD" name="ring2">
-    <PlatSetInitialPos x="-60.000" y="81.447" z="-575.000"/>
+  <Platform object_id="0x929EC2C5" name="ring2">
+    <PlatSetInitialPos x="-180.000" y="169.616" z="-1722.000"/>
     <PlatSetTag tag="160"/>
   </Platform>
-  <Platform object_id="0x6DED9FA2" name="pin">
-    <PlatSetInitialPos x="-567.000" y="48.000" z="520.000"/>
+  <Platform object_id="0xBE31692D" name="pin">
+    <PlatSetInitialPos x="-1738.000" y="89.240" z="1560.000"/>
     <PlatSetTag tag="106"/>
     <PlatNoClip/>
   </Platform>
-  <Platform object_id="0xDF0C52A3" name="ring0">
-    <PlatSetInitialPos x="-545.000" y="78.712" z="-200.000"/>
+  <Platform object_id="0x33E64219" name="ring0">
+    <PlatSetInitialPos x="-1630.000" y="174.157" z="-599.000"/>
     <PlatSetTag tag="161"/>
   </Platform>
-  <Platform object_id="0x36A551BD" name="ring1">
-    <PlatSetInitialPos x="-470.000" y="78.756" z="80.000"/>
+  <Platform object_id="0x3FC426CB" name="ring1">
+    <PlatSetInitialPos x="-1413.000" y="163.558" z="241.000"/>
     <PlatSetTag tag="162"/>
   </Platform>
-  <Platform object_id="0x63DE2D2C" name="ring3">
-    <PlatSetInitialPos x="-500.000" y="77.694" z="300.000"/>
+  <Platform object_id="0xBE5433E5" name="ring3">
+    <PlatSetInitialPos x="-1495.000" y="160.113" z="902.000"/>
     <PlatSetTag tag="163"/>
   </Platform>
-  <Platform object_id="0x6DED9FA2" name="pin">
-    <PlatSetInitialPos x="-447.000" y="53.000" z="1080.000"/>
+  <Platform object_id="0xBE31692D" name="pin">
+    <PlatSetInitialPos x="-1338.000" y="99.600" z="3240.000"/>
     <PlatSetTag tag="107"/>
     <PlatNoClip/>
   </Platform>
-  <Platform object_id="0x36A551BD" name="ring1">
-    <PlatSetInitialPos x="-540.000" y="97.841" z="930.000"/>
+  <Platform object_id="0x3FC426CB" name="ring1">
+    <PlatSetInitialPos x="-1621.000" y="201.982" z="2791.000"/>
     <PlatSetTag tag="164"/>
   </Platform>
-  <Platform object_id="0x6DED9FA2" name="pin">
-    <PlatSetInitialPos x="313.000" y="47.000" z="1640.000"/>
+  <Platform object_id="0xBE31692D" name="pin">
+    <PlatSetInitialPos x="902.000" y="86.720" z="4920.000"/>
     <PlatSetTag tag="108"/>
     <PlatNoClip/>
   </Platform>
-  <Platform object_id="0x36A551BD" name="ring1">
-    <PlatSetInitialPos x="-190.000" y="80.452" z="1440.000"/>
+  <Platform object_id="0x3FC426CB" name="ring1">
+    <PlatSetInitialPos x="-568.000" y="166.829" z="4317.000"/>
     <PlatSetTag tag="165"/>
   </Platform>
-  <Platform object_id="0x0581D4BD" name="ring2">
-    <PlatSetInitialPos x="60.000" y="79.132" z="1570.000"/>
+  <Platform object_id="0x929EC2C5" name="ring2">
+    <PlatSetInitialPos x="181.000" y="162.477" z="4707.000"/>
     <PlatSetTag tag="166"/>
   </Platform>
-  <Platform object_id="0xFA5F8C59" name="mark">
-    <PlatSetInitialPos x="0.000" y="-168.000" z="0.000"/>
+  <Platform object_id="0x3B6B0E69" name="mark">
+    <PlatSetInitialPos x="0.000" y="-135.000" z="0.000"/>
     <PlatSetTag tag="90"/>
   </Platform>
   <AmbientLight r="130" g="130" b="130"/>
   <DiffuseLight r="200" g="200" b="190" theta_x="0.0" theta_y="3.7"/>
   <DiffuseLight r="120" g="120" b="140" theta_x="4.28" theta_y="0.0"/>
-  <FogConfiguration fog_enabled="1" r="170" g="210" b="255" fog_distance="996" near_clip="1500"/>
-  <BallSpawnPoint type="0" x="0.0" y="31.0" z="0.0"/>
+  <FogConfiguration fog_enabled="0" r="170" g="210" b="255" fog_distance="996" near_clip="7000"/>
+  <BallSpawnPoint type="0" x="0.0" y="47.0" z="0.0"/>
   <EndLevelData/>
 </Level>

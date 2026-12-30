@@ -23,25 +23,32 @@ import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
+# The rows below are drawn small. A hole's line is LONG times as long on the course. Its fairway, green and bunkers are
+# WIDE times as large, and its ponds POND times.
+LONG, WIDE, POND = 3.0, 2.0, 2.5
 # The ground is a grid of squares of this many units. A glove is about 30 units across.
-CELL = 20.0
+CELL = 40.0
 # The sea's height. Ground below it is under water.
 WATER = 0.0
 # The ground at an island's edge, a little under the sea.
-SHORE = -7.0
+SHORE = -10.0
 # Rough this wide lies around every fairway and green before the shore starts.
-MARGIN = 55.0
+MARGIN = 100.0
 # The shore falls from the island's height to SHORE over this many units.
-BEACH = 45.0
+BEACH = 80.0
 # The cup: a pit in the green.
-CUP_RADIUS = 13.0
-CUP_DEPTH = 16.0
+CUP_RADIUS = 9.0
+CUP_DEPTH = 12.0
+# The tee is a square with this half size, on a round rise of TEE_LAND.
+TEE_HALF, TEE_LAND = 45.0, 120.0
 # A pond's bank rises from an oval POND_LOW times the pond's size to one POND_HIGH times it. Rough lines the pond up to
 # POND_EDGE times its size.
 POND_LOW, POND_HIGH, POND_EDGE = 0.9, 1.12, 1.25
 # The platforms' tags, by which the script finds them: the flag of hole k is PIN + k, and ring j of the course is
 # RING + j. The aim marker has MARK.
 PIN, MARK, RING = 100, 90, 150
+# The hole of a ring of the ring challenge.
+RING_RADIUS = 60.0
 # The picture's bands along u, each a quarter wide.
 U_SAND, U_ROUGH, U_FAIRWAY, U_GREEN = 0.125, 0.375, 0.625, 0.875
 
@@ -52,8 +59,33 @@ HOLES = []
 
 
 def hole(par, tee, line, half, green, cup, bunkers=(), ponds=(), rings=(), height=14.0, link=True):
-    HOLES.append({"par": par, "tee": tee, "line": list(line), "half": half, "green": green, "cup": cup,
-                  "bunkers": list(bunkers), "ponds": list(ponds), "rings": list(rings), "height": height,
+    spine = [tee] + list(line) + [green[:2]]
+
+    def far(p):
+        return (p[0] * LONG, p[1] * LONG)
+
+    def beside(p, k):
+        """A place that keeps its side of the hole's spine: the spine's nearest point goes LONG times as far, and the
+        way from there to the place is k times as long."""
+        best, q = 1e18, spine[0]
+        for i in range(len(spine) - 1):
+            (ax, az), (bx, bz) = spine[i], spine[i + 1]
+            dx, dz = bx - ax, bz - az
+            n = dx * dx + dz * dz
+            t = 0.0 if n == 0 else min(1.0, max(0.0, ((p[0] - ax) * dx + (p[1] - az) * dz) / n))
+            c = (ax + t * dx, az + t * dz)
+            d = math.hypot(p[0] - c[0], p[1] - c[1])
+            if d < best:
+                best, q = d, c
+        return (round(q[0] * LONG + (p[0] - q[0]) * k), round(q[1] * LONG + (p[1] - q[1]) * k))
+
+    def oval_of(e, k):
+        return beside(e, k) + (e[2] * k, e[3] * k)
+
+    HOLES.append({"par": par, "tee": far(tee), "line": [far(p) for p in line], "half": half * WIDE,
+                  "green": far(green) + (green[2] * WIDE, green[3] * WIDE, green[4], green[5]), "cup": far(cup),
+                  "bunkers": [oval_of(b, WIDE) for b in bunkers], "ponds": [oval_of(p, POND) for p in ponds],
+                  "rings": [beside(r, WIDE) + (r[2] * WIDE,) for r in rings], "height": height * WIDE,
                   "link": link})
 
 
@@ -148,36 +180,37 @@ def edge(x, z):
     for h in HOLES:
         g = h["green"]
         best = min(best, spine_dist(h, x, z) - h["half"] - MARGIN, oval_edge(x, z, g) - MARGIN,
-                   math.hypot(x - h["tee"][0], z - h["tee"][1]) - 70.0)
+                   math.hypot(x - h["tee"][0], z - h["tee"][1]) - TEE_LAND)
         for b in h["bunkers"]:
-            best = min(best, oval_edge(x, z, b) - 30.0)
+            best = min(best, oval_edge(x, z, b) - 50.0)
     return best
 
 
 def base(x, z):
     """The rolling ground before the holes shape it."""
-    return 5.0 * math.sin(x / 170.0 + 1.0) * math.cos(z / 210.0) + 3.0 * math.sin((x + z) / 97.0)
+    x, z = x / WIDE, z / WIDE
+    return WIDE * (5.0 * math.sin(x / 170.0 + 1.0) * math.cos(z / 210.0) + 3.0 * math.sin((x + z) / 97.0))
 
 
 def height(x, z):
-    hgt = 14.0 + base(x, z)
+    hgt = 14.0 * WIDE + base(x, z)
     # Each hole pulls the ground near it toward its own height.
     for h in HOLES:
         near = min(spine_dist(h, x, z) - h["half"], oval_edge(x, z, h["green"]),
-                   math.hypot(x - h["tee"][0], z - h["tee"][1]) - 30.0)
+                   math.hypot(x - h["tee"][0], z - h["tee"][1]) - TEE_HALF)
         w = smooth(1.0 - near / (MARGIN + BEACH))
-        hgt += w * (h["height"] - 14.0)
+        hgt += w * (h["height"] - 14.0 * WIDE)
     for h in HOLES:
         g = h["green"]
         plane = h["height"] + 2.0 + g[4] * (x - g[0]) + g[5] * (z - g[1])
         w = smooth((1.7 - oval(x, z, g)) / 0.7)
         hgt += w * (plane - hgt)
         t = math.hypot(x - h["tee"][0], z - h["tee"][1])
-        w = smooth((70.0 - t) / 40.0)
+        w = smooth((TEE_LAND - t) / (TEE_LAND - TEE_HALF))
         hgt += w * (h["height"] + 3.0 - hgt)
     for h in HOLES:
         for b in h["bunkers"]:
-            hgt -= 6.0 * smooth((1.15 - oval(x, z, b)) / 0.5)
+            hgt -= 9.0 * smooth((1.15 - oval(x, z, b)) / 0.5)
         for p in h["ponds"]:
             w = smooth((POND_HIGH - oval(x, z, p)) / (POND_HIGH - POND_LOW))
             hgt += w * (SHORE - 3.0 - hgt)
@@ -192,7 +225,7 @@ def shade(x, z):
     for h in HOLES:
         fair = max(fair, clamp(0.5 - (line_dist(h, x, z) - h["half"]) / CELL, 0.0, 1.0))
         green = max(green, clamp(0.5 - oval_edge(x, z, h["green"]) / CELL, 0.0, 1.0))
-        t = max(abs(x - h["tee"][0]), abs(z - h["tee"][1])) - 30.0
+        t = max(abs(x - h["tee"][0]), abs(z - h["tee"][1])) - TEE_HALF
         tee = max(tee, clamp(0.5 - t / CELL, 0.0, 1.0))
         for p in h["ponds"]:
             fair = min(fair, clamp(0.5 + oval_edge(x, z, p) / CELL - (POND_EDGE - 1.0) * min(p[2], p[3]) / CELL, 0.0, 1.0))
@@ -351,19 +384,16 @@ def cup_cells():
 
 # The level tool cuts a model with more triangles than this. The course's pieces stay under it.
 MOST_TRIANGLES = 1500
+PIECE = 1000.0
 
 
 def owner(x, z):
-    """Which piece of the ground a square belongs to: the hole that is nearest, and for a long hole the half."""
+    """Which piece of the ground a square belongs to: the hole that is nearest, and a square of PIECE units."""
     def way(h):
         return min(spine_dist(h, x, z) - h["half"], oval_edge(x, z, h["green"]),
-                   math.hypot(x - h["tee"][0], z - h["tee"][1]) - 30.0)
+                   math.hypot(x - h["tee"][0], z - h["tee"][1]) - TEE_HALF)
     k = min(range(len(HOLES)), key=lambda i: (way(HOLES[i]), i))
-    h = HOLES[k]
-    if len(h["line"]) < 4:
-        return k, 0
-    g, t = h["green"], h["tee"]
-    return k, int(math.hypot(x - g[0], z - g[1]) < math.hypot(x - t[0], z - t[1]))
+    return k, int((x + PIECE / 2) // PIECE), int((z + PIECE / 2) // PIECE)
 
 
 def course_meshes():
@@ -371,7 +401,7 @@ def course_meshes():
     the middle. Two pieces meet without a crack only where their shared points and their middles are whole numbers."""
     xs = [p[0] for h in HOLES for p in [h["tee"]] + h["line"] + [h["green"][:2]]]
     zs = [p[1] for h in HOLES for p in [h["tee"]] + h["line"] + [h["green"][:2]]]
-    pad = 260
+    pad = 520
     ix0, ix1 = int((min(xs) - pad) // CELL), int((max(xs) + pad) // CELL)
     iz0, iz1 = int((min(zs) - pad) // CELL), int((max(zs) + pad) // CELL)
     taken = cup_cells()
@@ -416,7 +446,7 @@ def course_meshes():
             v0, v1 = stripe(iz), stripe(iz + 1)
             meshes.setdefault(squares[ix, iz], Mesh()).quad(0, pa, pb, pc, pd, (ua, v0), (ub, v1), (uc, v1), (ud, v0))
     for h in HOLES:
-        cup_pit(meshes[owner(*h["cup"])], h)
+        cup_pit(meshes[owner(*h["cup"])], h, heights)
     for mesh in meshes.values():
         assert len(mesh.pos) // 3 <= MOST_TRIANGLES
         for a in range(3):
@@ -432,9 +462,9 @@ def stripe(row):
     return 0.25 + 0.5 * (t if t <= 1 else 2 - t)
 
 
-def cup_pit(mesh, h):
-    """The green around a cup, with the pit: a ring of ground from the square of four grid squares in to the pit's
-    rim, the pit's wall and its floor."""
+def cup_pit(mesh, h, heights):
+    """The green around a cup, with the pit: the ground from the corners of the square of four grid squares in to
+    the pit's rim, the pit's wall and its floor."""
     ix, iz = round(h["cup"][0] / CELL), round(h["cup"][1] / CELL)
     cx, cz = ix * CELL, iz * CELL
     outer, inner, low = [], [], []
@@ -442,7 +472,8 @@ def cup_pit(mesh, h):
     steps = [(-1, -1), (-1, 0), (-1, 1), (0, 1), (1, 1), (1, 0), (1, -1), (0, -1)]
     for dx, dz in steps:
         x, z = cx + dx * CELL, cz + dz * CELL
-        outer.append((x, height(x, z), z))
+        # Only the square's corners are points of the ground: the squares beside it have no point between them.
+        outer.append((x, heights[ix + dx, iz + dz], z) if dx != 0 and dz != 0 else None)
         n = math.hypot(dx, dz)
         x, z = cx + dx / n * CUP_RADIUS, cz + dz / n * CUP_RADIUS
         y = height(x, z)
@@ -455,7 +486,11 @@ def cup_pit(mesh, h):
 
     for i in range(8):
         j = (i + 1) % 8
-        mesh.quad(0, outer[i], outer[j], inner[j], inner[i], uv(outer[i]), uv(outer[j]), uv(inner[j]), uv(inner[i]))
+        if i % 2 == 0:
+            a, b, k = outer[i], outer[(i + 2) % 8], (i + 2) % 8
+            mesh.tri(0, a, b, inner[j], uv(a), uv(b), uv(inner[j]))
+            mesh.tri(0, a, inner[j], inner[i], uv(a), uv(inner[j]), uv(inner[i]))
+            mesh.tri(0, b, inner[k], inner[j], uv(b), uv(inner[k]), uv(inner[j]))
         # The wall faces the pit's middle.
         mesh.quad(1, inner[i], inner[j], low[j], low[i], (0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0))
         mesh.tri(1, low[i], low[j], (cx, low[i][1], cz), (0.0, 0.0), (1.0, 0.0), (0.5, 1.0))
@@ -474,17 +509,17 @@ def box(mesh, material, lo, hi):
 
 
 def pin_mesh():
-    """A pole 70 units high with a flag at its top. Its foot is at the origin. The game draws points at whole numbers
+    """A pole 110 units high with a flag at its top. Its foot is at the origin. The game draws points at whole numbers
     from the middle of the model's box, so every corner and the middle are whole numbers. The flag is thick at the pole,
     and shows from its end too."""
     mesh = Mesh()
-    box(mesh, 0, (-1.0, -CUP_DEPTH, -1.0), (1.0, 70.0, 1.0))
+    box(mesh, 0, (-1.0, -CUP_DEPTH, -1.0), (1.0, 110.0, 1.0))
     t = ((0.0, 0.0), (1.0, 0.5), (0.0, 1.0))
-    top, low, left, right, tip = ((1.0, 70.0, 0.0), (1.0, 52.0, 0.0), (1.0, 61.0, -5.0), (1.0, 61.0, 5.0),
-                                  (27.0, 61.0, 0.0))
+    top, low, left, right, tip = ((1.0, 110.0, 0.0), (1.0, 80.0, 0.0), (1.0, 95.0, -7.0), (1.0, 95.0, 7.0),
+                                  (45.0, 95.0, 0.0))
     for a, b in ((top, right), (right, low), (low, left), (left, top)):
         mesh.tri(1, a, b, tip, *t)
-        mesh.tri(1, b, a, (1.0, 61.0, 0.0), *t)
+        mesh.tri(1, b, a, (1.0, 95.0, 0.0), *t)
     return mesh
 
 
@@ -502,16 +537,16 @@ def flat_ring(mesh, material, inner, outer, y, sides=12):
 def mark_mesh():
     """The aim marker: two flat rings and a small pole, at the place a shot is aimed at."""
     mesh = Mesh()
-    flat_ring(mesh, 0, 16.0, 21.0, 1.5)
-    flat_ring(mesh, 0, 3.0, 7.0, 1.5)
-    box(mesh, 0, (-0.6, 0.0, -0.6), (0.6, 26.0, 0.6))
+    flat_ring(mesh, 0, 34.0, 44.0, 2.0)
+    flat_ring(mesh, 0, 6.0, 14.0, 2.0)
+    box(mesh, 0, (-1.0, 0.0, -1.0), (1.0, 60.0, 1.0))
     return mesh
 
 
 def hoop_mesh(k):
     """The ring of the ring challenge: a hoop that stands upright. Hoop k faces along k eighths of a turn from z."""
     mesh = Mesh()
-    sides, r0, r1, w = 12, 30.0, 36.0, 3.0
+    sides, r0, r1, w = 12, RING_RADIUS, RING_RADIUS + 10.0, 5.0
     t = ((0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0))
     n = k * math.pi / 4
     for i in range(sides):
@@ -562,6 +597,8 @@ def write_lua():
     lines = ["-- Made by course/make_course.py. Do not change these rows by hand.",
              "local WATER, CUP_RADIUS, CUP_DEPTH, POND_EDGE = %s, %s, %s, %s" % (
                  lua_number(WATER), lua_number(CUP_RADIUS), lua_number(CUP_DEPTH), lua_number(POND_EDGE)),
+             "local LONG, WIDE, TEE_HALF, RING_RADIUS = %s, %s, %s, %s" % (
+                 lua_number(LONG), lua_number(WIDE), lua_number(TEE_HALF), lua_number(RING_RADIUS)),
              "local MARK, MARK_OFF = %d, %s" % (MARK, lua_list(off)),
              "local HOLES = {"]
     ring = 0

@@ -67,7 +67,7 @@ def main():
     out += ['  <AmbientLight r="130" g="130" b="130"/>',
             '  <DiffuseLight r="200" g="200" b="190" theta_x="0.0" theta_y="3.7"/>',
             '  <DiffuseLight r="120" g="120" b="140" theta_x="4.28" theta_y="0.0"/>',
-            '  <FogConfiguration fog_enabled="1" r="170" g="210" b="255" fog_distance="996" near_clip="1500"/>',
+            '  <FogConfiguration fog_enabled="0" r="170" g="210" b="255" fog_distance="996" near_clip="7000"/>',
             '  <BallSpawnPoint type="0" x="%.1f" y="%.1f" z="%.1f"/>' % (tx, ty + 12.0, tz),
             '  <EndLevelData/>',
             '</Level>']
